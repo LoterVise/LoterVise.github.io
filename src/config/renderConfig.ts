@@ -1,0 +1,14 @@
+export const FOV_Y_RAD = (36 * Math.PI) / 180;
+export const LOCKED_PITCH = -0.065;
+export const MAX_DPR = 2;
+
+export const SAMPLE_COUNT = 4;
+export const BLOOM_LEVELS = 5;
+export const BLOOM_THRESHOLD = 1.45;
+export const BLOOM_KNEE = 0.40;
+export const BLOOM_FILTER_RADIUS = 0.95;
+export const BLOOM_SCATTER = 0.56;
+export const BLOOM_INTENSITY = 0.15;
+
+export const PRE_DELAY_FIRST_SEC = 0.75;
+export const PRE_DELAY_REPLAY_SEC = 0.20;
