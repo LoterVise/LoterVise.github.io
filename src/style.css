@@ -1,6 +1,6 @@
 :root {
   /* Основний шрифт (можна змінити тут або окремо для кожного рядка нижче) */
-  --font-main: -apple-system, BlinkMacSystemFont, 'Lucida Console', 'Segoe UI', system-ui, sans-serif;
+  --font-main: 'Lucida Console', ui-monospace, 'SF Mono', 'SFMono-Regular', Menlo, 'Roboto Mono', Consolas, 'Liberation Mono', monospace;
   --font-brand: var(--font-main);
   /* Lotervise */
   --font-name: var(--font-main);
@@ -85,9 +85,9 @@ html.is-minimal body {
 .hero-brand {
   font-family: var(--font-brand);
   font-size: var(--size-brand);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.12;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.01em;
   color: var(--color-brand);
   text-shadow: 0 0 28px rgba(255, 128, 38, 0.22);
 }
@@ -96,9 +96,9 @@ html.is-minimal body {
   margin-top: clamp(0.35rem, 1.0vh, 0.72rem);
   font-family: var(--font-name);
   font-size: var(--size-name);
-  font-weight: 400;
+  font-weight: 500;
   line-height: 1.22;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: var(--color-name);
 }
 
@@ -106,9 +106,9 @@ html.is-minimal body {
   margin-top: clamp(0.3rem, 0.8vh, 0.55rem);
   font-family: var(--font-role);
   font-size: var(--size-role);
-  font-weight: 400;
+  font-weight: 500;
   line-height: 1.25;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
   color: var(--color-role);
 }
 
@@ -188,11 +188,9 @@ html.is-minimal body {
   padding: 0.72rem 0.94rem 0.78rem;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: linear-gradient(
-    160deg,
-    rgba(24, 27, 36, 0.78) 0%,
-    rgba(12, 14, 20, 0.86) 100%
-  );
+  background: linear-gradient(160deg,
+      rgba(24, 27, 36, 0.78) 0%,
+      rgba(12, 14, 20, 0.86) 100%);
   backdrop-filter: blur(20px) saturate(145%);
   -webkit-backdrop-filter: blur(20px) saturate(145%);
   box-shadow:
@@ -235,6 +233,7 @@ html.is-minimal body {
 
   @starting-style {
     opacity: 0;
+
     @media (prefers-reduced-motion: no-preference) {
       transform: translate3d(-50%, var(--card-shift), 0) scale(0.95);
     }
@@ -314,12 +313,10 @@ html.is-minimal body {
   position: relative;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.21);
-  background: linear-gradient(
-    148deg,
-    rgba(255, 255, 255, 0.105) 0%,
-    rgba(255, 255, 255, 0.028) 46%,
-    rgba(255, 255, 255, 0.072) 100%
-  );
+  background: linear-gradient(148deg,
+      rgba(255, 255, 255, 0.105) 0%,
+      rgba(255, 255, 255, 0.028) 46%,
+      rgba(255, 255, 255, 0.072) 100%);
   backdrop-filter: blur(22px) saturate(110%) contrast(104%);
   -webkit-backdrop-filter: blur(22px) saturate(110%) contrast(104%);
   box-shadow:
@@ -429,7 +426,9 @@ html.is-minimal body {
     transform: scale(0.8);
     opacity: 0.85;
   }
-  70%, 100% {
+
+  70%,
+  100% {
     transform: scale(2.1);
     opacity: 0;
   }
@@ -454,11 +453,9 @@ html.is-minimal body {
 .status-divider {
   margin: 0.62rem 0 0.56rem;
   height: 1px;
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.05) 100%
-  );
+  background: linear-gradient(90deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.05) 100%);
 }
 
 .status-meta {
@@ -515,25 +512,42 @@ html.is-minimal body {
   .dot-snake-cell {
     animation: dot-snake-chase 1.2s linear infinite;
   }
-  .dot-tl { animation-delay: 0s; }
-  .dot-tr { animation-delay: -0.9s; }
-  .dot-br { animation-delay: -0.6s; }
-  .dot-bl { animation-delay: -0.3s; }
+
+  .dot-tl {
+    animation-delay: 0s;
+  }
+
+  .dot-tr {
+    animation-delay: -0.9s;
+  }
+
+  .dot-br {
+    animation-delay: -0.6s;
+  }
+
+  .dot-bl {
+    animation-delay: -0.3s;
+  }
 }
 
 @keyframes dot-snake-chase {
-  0%, 100% {
+
+  0%,
+  100% {
     opacity: 1;
     transform: scale(1.18);
   }
+
   25% {
     opacity: 0.66;
     transform: scale(1);
   }
+
   50% {
     opacity: 0.30;
     transform: scale(0.92);
   }
+
   75% {
     opacity: 0.14;
     transform: scale(0.86);
@@ -698,6 +712,7 @@ html.is-minimal body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+
   .studying-header[data-visible='true'] .studying-dot,
   .minimal-page .studying-dot {
     --dot-step: 0.15s;
@@ -705,6 +720,7 @@ html.is-minimal body {
   }
 
   @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+
     .studying-header[data-visible='true'] .studying-dot,
     .minimal-page .studying-dot {
       animation-delay: calc((sibling-index() - 1) * var(--dot-step));
@@ -712,14 +728,17 @@ html.is-minimal body {
   }
 
   @supports not (animation-delay: calc(sibling-index() * 0.1s)) {
+
     .studying-header[data-visible='true'] .studying-dot:nth-child(1),
     .minimal-page .studying-dot:nth-child(1) {
       animation-delay: 0s;
     }
+
     .studying-header[data-visible='true'] .studying-dot:nth-child(2),
     .minimal-page .studying-dot:nth-child(2) {
       animation-delay: 0.15s;
     }
+
     .studying-header[data-visible='true'] .studying-dot:nth-child(3),
     .minimal-page .studying-dot:nth-child(3) {
       animation-delay: 0.30s;
@@ -728,10 +747,14 @@ html.is-minimal body {
 }
 
 @keyframes studying-dot-hop {
-  0%, 58%, 100% {
+
+  0%,
+  58%,
+  100% {
     transform: translate3d(0, 0, 0);
     opacity: 0.38;
   }
+
   24% {
     transform: translate3d(0, -5.5px, 0);
     opacity: 1;
@@ -942,11 +965,9 @@ html.is-minimal body {
 
 .minimal-tile-box[data-tinted='true'] {
   border-color: rgba(var(--tile-tint-rgb), 0.36);
-  background: linear-gradient(
-    155deg,
-    rgba(var(--tile-tint-rgb), 0.24),
-    rgba(var(--tile-tint-rgb), 0.08)
-  );
+  background: linear-gradient(155deg,
+      rgba(var(--tile-tint-rgb), 0.24),
+      rgba(var(--tile-tint-rgb), 0.08));
 }
 
 .minimal-tile-icon {
@@ -994,6 +1015,7 @@ html.is-minimal body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+
   .minimal-tile-btn:hover .minimal-tile-box,
   .minimal-tile-btn[data-active='true'] .minimal-tile-box {
     transform: translate3d(0, -3px, 0);
