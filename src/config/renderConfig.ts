@@ -12,3 +12,9 @@ export const BLOOM_INTENSITY = 0.15;
 
 export const PRE_DELAY_FIRST_SEC = 0.75;
 export const PRE_DELAY_REPLAY_SEC = 0.20;
+
+export const CENTER_PAUSE_SEC = 0.55;
+export const LIFT_DURATION_SEC = 0.95;
+export const LIFT_DESKTOP_SCALE = 0.62;
+export const LIFT_MOBILE_SCALE = 0.72;
+export const LIFT_VERTICAL_FRACTION = 0.62;

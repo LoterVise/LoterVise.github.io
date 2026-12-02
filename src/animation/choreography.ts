@@ -1,4 +1,12 @@
-import { PRE_DELAY_FIRST_SEC, PRE_DELAY_REPLAY_SEC } from '../config/renderConfig.ts';
+import {
+  CENTER_PAUSE_SEC,
+  LIFT_DESKTOP_SCALE,
+  LIFT_DURATION_SEC,
+  LIFT_MOBILE_SCALE,
+  LIFT_VERTICAL_FRACTION,
+  PRE_DELAY_FIRST_SEC,
+  PRE_DELAY_REPLAY_SEC,
+} from '../config/renderConfig.ts';
 
 export type ChoreoPhase =
   | 'preDelay'
@@ -11,15 +19,24 @@ export type ChoreoPhase =
   | 'retreat2'
   | 'coil2'
   | 'breakthrough'
+  | 'centerPause'
+  | 'liftToTop'
   | 'settled';
 
 export interface BreakthroughMetrics {
   visibleHalfW: number;
+  visibleHalfH: number;
   logoMinX: number;
+  aspect: number;
 }
 
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) * 0.5;
+}
+
+function easeSoftGlide(t: number): number {
+  const s = 0.5 - 0.5 * Math.cos(Math.PI * t);
+  return 1 - Math.pow(1 - s, 1.40);
 }
 
 export class BreakthroughChoreography {
@@ -27,8 +44,13 @@ export class BreakthroughChoreography {
   phaseTime = 0;
   delayDur = 0.5;
   x = 0;
+  y = 0;
+  scale = 1;
+  contentProgress = 0;
   fromX = 0;
   toX = 0;
+  private liftFromY = 0;
+  private liftFromScale = 1;
   shakeTimer = 99;
   shakeStrength = 0;
   shakeX = 0;
@@ -47,15 +69,26 @@ export class BreakthroughChoreography {
     this.shakeStrength = strength;
   }
 
+  computeLiftTarget(metrics: BreakthroughMetrics): { y: number; scale: number } {
+    return {
+      y: metrics.visibleHalfH * LIFT_VERTICAL_FRACTION,
+      scale: metrics.aspect >= 1.0 ? LIFT_DESKTOP_SCALE : LIFT_MOBILE_SCALE,
+    };
+  }
+
   get isAnimating(): boolean {
     return this.phase !== 'settled' || this.shakeStrength > 0.0001;
   }
 
   launch(metrics: BreakthroughMetrics, immediate: boolean, isReplay: boolean): void {
     if (immediate) {
+      const target = this.computeLiftTarget(metrics);
       this.phase = 'settled';
       this.phaseTime = 0;
       this.x = 0;
+      this.y = target.y;
+      this.scale = target.scale;
+      this.contentProgress = 1;
       this.shakeTimer = 99;
       this.shakeStrength = 0;
       this.shakeX = 0;
@@ -69,6 +102,11 @@ export class BreakthroughChoreography {
     this.fromX = this.offscreenRightX(metrics, 0.32);
     this.toX = this.strikeEdgeX(metrics, 1.24);
     this.x = this.fromX;
+    this.y = 0;
+    this.scale = 1;
+    this.contentProgress = 0;
+    this.liftFromY = 0;
+    this.liftFromScale = 1;
     this.shakeTimer = 99;
     this.shakeStrength = 0;
     this.shakeX = 0;
@@ -89,7 +127,13 @@ export class BreakthroughChoreography {
       }
     }
 
-    if (this.phase === 'settled') return;
+    if (this.phase === 'settled') {
+      const target = this.computeLiftTarget(metrics);
+      this.y = target.y;
+      this.scale = target.scale;
+      this.contentProgress = 1;
+      return;
+    }
 
     this.phaseTime += dt;
 
@@ -192,9 +236,41 @@ export class BreakthroughChoreography {
         this.x = this.fromX * (1 - p);
         if (u >= 1) {
           this.x = 0;
-          this.phase = 'settled';
+          this.y = 0;
+          this.scale = 1;
+          this.contentProgress = 0;
+          this.phase = 'centerPause';
           this.phaseTime = 0;
           this.triggerShake(0.160);
+        }
+        break;
+      }
+      case 'centerPause': {
+        this.y = 0;
+        this.scale = 1;
+        this.contentProgress = 0;
+        if (this.phaseTime >= CENTER_PAUSE_SEC) {
+          this.phase = 'liftToTop';
+          this.phaseTime = 0;
+          this.liftFromY = 0;
+          this.liftFromScale = 1;
+        }
+        break;
+      }
+      case 'liftToTop': {
+        const u = Math.min(1, this.phaseTime / LIFT_DURATION_SEC);
+        const glide = easeSoftGlide(u);
+        const target = this.computeLiftTarget(metrics);
+        this.y = this.liftFromY + (target.y - this.liftFromY) * glide;
+        this.scale = this.liftFromScale + (target.scale - this.liftFromScale) * glide;
+        const textU = Math.max(0, Math.min(1, (u - 0.42) / 0.58));
+        this.contentProgress = textU * textU * (3 - 2 * textU);
+        if (u >= 1) {
+          this.y = target.y;
+          this.scale = target.scale;
+          this.contentProgress = 1;
+          this.phase = 'settled';
+          this.phaseTime = 0;
         }
         break;
       }

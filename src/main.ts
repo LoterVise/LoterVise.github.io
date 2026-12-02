@@ -175,7 +175,14 @@ async function init(): Promise<void> {
   }
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  choreo.launch({ visibleHalfW: camera.visibleHalfW, logoMinX }, reducedMotionQuery.matches, false);
+  const getChoreoMetrics = () => ({
+    visibleHalfW: camera.visibleHalfW,
+    visibleHalfH: camera.visibleHalfH,
+    logoMinX,
+    aspect: camera.aspect,
+  });
+
+  choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, false);
 
   function applyPendingResize(nextW: number, nextH: number): void {
     const w = Math.max(0, Math.floor(nextW));
@@ -222,8 +229,16 @@ async function init(): Promise<void> {
     }
 
     camera.updateMetrics(pendingWidth, pendingHeight);
-    choreo.step(rawDt, { visibleHalfW: camera.visibleHalfW, logoMinX });
-    camera.updateMatrices(pendingWidth, pendingHeight, choreo.x, choreo.shakeX, choreo.shakeY);
+    choreo.step(rawDt, getChoreoMetrics());
+    camera.updateMatrices(
+      pendingWidth,
+      pendingHeight,
+      choreo.x,
+      choreo.y,
+      choreo.scale,
+      choreo.shakeX,
+      choreo.shakeY,
+    );
 
     currentRenderer.render({
       width: pendingWidth,
@@ -288,7 +303,7 @@ async function init(): Promise<void> {
   bindDprWatcher();
 
   const triggerReplay = (): void => {
-    choreo.launch({ visibleHalfW: camera.visibleHalfW, logoMinX }, reducedMotionQuery.matches, true);
+    choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, true);
     requestRenderLoop();
   };
 
@@ -329,7 +344,7 @@ async function init(): Promise<void> {
 
   const onReducedMotionChange = (): void => {
     if (reducedMotionQuery.matches && choreo.isAnimating) {
-      choreo.launch({ visibleHalfW: camera.visibleHalfW, logoMinX }, true, false);
+      choreo.launch(getChoreoMetrics(), true, false);
     }
     requestRenderLoop();
   };
