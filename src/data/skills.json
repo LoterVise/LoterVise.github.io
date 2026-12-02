@@ -59,8 +59,8 @@
         "name": "Java",
         "icon": "java.svg",
         "glass": {
-            "tint": "clear",
-            "density": 0.14
+            "tint": "#e67312",
+            "density": 0.85
         },
         "level": "OOP & Backend",
         "description": "Worked on Spring Boot backends (JPA, OAuth2, Redis) and desktop apps. Mostly relied primarily on AI agents for coding, focusing on architecture, API integration, and testing."
@@ -70,8 +70,8 @@
         "name": "Python",
         "icon": "python.svg",
         "glass": {
-            "tint": "#e67312",
-            "density": 0.85
+            "tint": "#eaf51e",
+            "density": 0.30
         },
         "level": "Backend & Data Science",
         "description": "Built Flask web apps, utility scripts, and data workflows with Pandas. Delegated most coding to AI agents."
