@@ -51,7 +51,6 @@ async function init(): Promise<void> {
   const hitLayerEl = document.querySelector<HTMLElement>('#skill-hit-layer');
   const hovercardEl = document.querySelector<HTMLElement>('#skill-hovercard');
   const minimalPageEl = document.querySelector<HTMLElement>('#minimal-page');
-  const backendNoticeEl = document.querySelector<HTMLElement>('#backend-notice');
 
   let requestRenderLoopRef: (() => void) | null = null;
   const skillOverlay =
@@ -83,7 +82,6 @@ async function init(): Promise<void> {
     if (cornerWidgetsEl) cornerWidgetsEl.hidden = true;
     if (studyingHeaderEl) studyingHeaderEl.hidden = true;
     if (hitLayerEl) hitLayerEl.hidden = true;
-    if (backendNoticeEl) backendNoticeEl.hidden = true;
 
     if (minimalPageEl) {
       mountMinimalPage(minimalPageEl, mainSkills, studyingSkills, skillOverlay);

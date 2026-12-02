@@ -40,7 +40,7 @@ export interface SceneFrameState {
 }
 
 export interface LogoRenderer {
-  readonly backend: 'webgpu' | 'webgl2';
+  readonly backend: 'webgpu';
   resize(width: number, height: number): void;
   render(frame: SceneFrameState): void;
   dispose(): void;

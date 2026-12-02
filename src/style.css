@@ -143,7 +143,6 @@ html.is-minimal body {
 #corner-widgets[hidden],
 #studying-header[hidden],
 .fallback[hidden],
-.backend-notice[hidden],
 #skill-hit-layer[hidden],
 .minimal-page[hidden] {
   display: none;
@@ -295,22 +294,6 @@ html.is-minimal body {
   font-size: 0.80rem;
   line-height: 1.46;
   color: rgba(235, 236, 242, 0.78);
-}
-
-.backend-notice {
-  position: fixed;
-  bottom: 1rem;
-  left: 1rem;
-  z-index: 2;
-  font-size: 0.78rem;
-  line-height: 1.35;
-  color: rgba(255, 196, 148, 0.88);
-  background: rgba(20, 14, 10, 0.72);
-  border: 1px solid rgba(255, 146, 72, 0.25);
-  border-radius: 8px;
-  padding: 0.35rem 0.7rem;
-  max-width: min(30rem, 80vw);
-  pointer-events: none;
 }
 
 .corner-widgets {
@@ -611,12 +594,6 @@ html.is-minimal body {
 }
 
 @media (max-width: 760px) {
-  .backend-notice {
-    top: 0.75rem;
-    bottom: auto;
-    left: 0.75rem;
-  }
-
   .corner-widgets {
     top: auto;
     bottom: max(0.85rem, env(safe-area-inset-bottom, 0px));
