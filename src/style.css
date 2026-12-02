@@ -595,33 +595,33 @@ html.is-minimal body {
 
 @media (max-width: 760px) {
   .hero-text {
-    padding-top: 0.25rem;
+    padding-top: 0.42rem;
   }
 
   .hero-name {
-    margin-top: 0.22rem;
+    margin-top: 0.30rem;
   }
 
   .hero-role {
-    margin-top: 0.18rem;
+    margin-top: 0.24rem;
   }
 
   .corner-widgets {
     top: auto;
-    bottom: max(0.55rem, env(safe-area-inset-bottom, 0px));
+    bottom: max(1.05rem, env(safe-area-inset-bottom, 0px));
     left: 50%;
     right: auto;
     width: min(22.5rem, calc(100vw - 1.5rem));
     transform: translateX(-50%);
     flex-direction: column;
     align-items: stretch;
-    gap: 0.42rem;
+    gap: 0.72rem;
   }
 
   .status-card,
   .contacts-card {
     width: 100%;
-    padding: 0.56rem 0.82rem;
+    padding: 0.68rem 0.86rem;
   }
 
   .contacts-list {
