@@ -2,10 +2,10 @@ import {
   MeshBuilder,
   VERTEX_FLOATS,
   appendExtrudedRings,
+  buildRoundedBevelProfile,
   dedupeClosePoints,
   ensureCCW,
   type MeshBuffers,
-  type ProfileRing,
   type Vec2,
 } from './extrude.ts';
 
@@ -78,6 +78,22 @@ function sampleQuad(p0: Vec2, p1: Vec2, p2: Vec2, segments: number): Vec2[] {
   return pts;
 }
 
+function subdivideLongEdges(poly: Vec2[], maxLen = 0.12): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    out.push(a);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.ceil(len / maxLen);
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  return out;
+}
+
 function buildLContour(): Vec2[] {
   const upright: Vec2[] = [
     { x: -1.16, y: -0.50 },
@@ -87,7 +103,7 @@ function buildLContour(): Vec2[] {
     { x: -0.93, y: 0.50 },
     { x: -1.16, y: 0.50 },
   ];
-  return ensureCCW(dedupeClosePoints(upright.map((p) => shear(p.x, p.y))));
+  return ensureCCW(dedupeClosePoints(subdivideLongEdges(upright).map((p) => shear(p.x, p.y))));
 }
 
 function buildTTabContour(): Vec2[] {
@@ -97,7 +113,7 @@ function buildTTabContour(): Vec2[] {
     { x: -0.44, y: 0.50 },
     { x: -0.76, y: 0.50 },
   ];
-  return ensureCCW(dedupeClosePoints(upright.map((p) => shear(p.x, p.y))));
+  return ensureCCW(dedupeClosePoints(subdivideLongEdges(upright).map((p) => shear(p.x, p.y))));
 }
 
 function buildTStemContour(): Vec2[] {
@@ -111,7 +127,7 @@ function buildTStemContour(): Vec2[] {
     { x: -0.34, y: 0.50 },
     ...sampleQuad({ x: -0.34, y: 0.50 }, { x: -0.41, y: 0.50 }, { x: -0.44, y: 0.22 }, 14),
   ];
-  return ensureCCW(dedupeClosePoints(upright.map((p) => shear(p.x, p.y))));
+  return ensureCCW(dedupeClosePoints(subdivideLongEdges(upright).map((p) => shear(p.x, p.y))));
 }
 
 function buildSContour(): Vec2[] {
@@ -143,45 +159,6 @@ function buildSContour(): Vec2[] {
     { x: 0.24, y: -0.29 },
   ];
   return ensureCCW(dedupeClosePoints(upright.map((p) => shear(p.x, p.y))));
-}
-
-function buildRoundedBevelProfile(): ProfileRing[] {
-  const rings: ProfileRing[] = [];
-  const bevelSteps = 10;
-  const zBackCap = -0.076;
-  const zSideBot = -0.048;
-  const zSideTop = 0.012;
-  const zFrontCap = 0.044;
-  const backHeight = zSideBot - zBackCap;
-  const frontHeight = zFrontCap - zSideTop;
-  const rBack = 0.028;
-  const rFront = 0.036;
-
-  // Back rounded superellipse fillet: back cap (theta = pi/2) -> back side wall (theta = 0)
-  for (let s = bevelSteps; s >= 0; s--) {
-    const theta = (s / bevelSteps) * (Math.PI * 0.5);
-    const cosT = Math.cos(theta);
-    const sinT = Math.sin(theta);
-    rings.push({
-      inset: rBack * (1.0 - cosT),
-      z: zSideBot - backHeight * sinT,
-      partKind: 0.25 + 1.75 * sinT,
-    });
-  }
-
-  // Front rounded superellipse fillet: front side wall (theta = 0) -> front cap (theta = pi/2)
-  for (let s = 0; s <= bevelSteps; s++) {
-    const theta = (s / bevelSteps) * (Math.PI * 0.5);
-    const cosT = Math.cos(theta);
-    const sinT = Math.sin(theta);
-    rings.push({
-      inset: rFront * (1.0 - cosT),
-      z: zSideTop + frontHeight * sinT,
-      partKind: 0.25 + 1.75 * sinT,
-    });
-  }
-
-  return rings;
 }
 
 export function buildLogoGeometry(): LogoGeometryData {

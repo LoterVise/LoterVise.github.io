@@ -19,13 +19,13 @@ struct VertexIn {
 
 struct VertexOut {
   @builtin(position) clipPos: vec4f,
-  @location(0) worldPos: vec3f,
-  @location(1) worldNormal: vec3f,
-  @location(2) localPos: vec3f,
-  @location(3) materialId: f32,
-  @location(4) glyphNormY: f32,
-  @location(5) partKind: f32,
-  @location(6) localNormal: vec3f,
+  @location(0) @interpolate(perspective, centroid) worldPos: vec3f,
+  @location(1) @interpolate(perspective, centroid) worldNormal: vec3f,
+  @location(2) @interpolate(perspective, centroid) localPos: vec3f,
+  @location(3) @interpolate(perspective, centroid) materialId: f32,
+  @location(4) @interpolate(perspective, centroid) glyphNormY: f32,
+  @location(5) @interpolate(perspective, centroid) partKind: f32,
+  @location(6) @interpolate(perspective, centroid) localNormal: vec3f,
 };
 
 @vertex
@@ -215,6 +215,7 @@ fn sampleRefractedBackdrop(
   localPos: vec3f,
   refractAmp: f32,
   fluidPerturb: vec2f,
+  detailGain: f32,
 ) -> vec3f {
   let rR = refract(-V, N, 1.0 / 1.44);
   let rG = refract(-V, N, 1.0 / 1.50);
@@ -241,7 +242,7 @@ fn sampleRefractedBackdrop(
   let localFloor = min(refrSample, 0.5 * (nb1 + nb2));
   let detail = max(refrSample - localFloor, vec3f(0.0));
 
-  return max(refrSample * 0.45 + detail * 6.8, vec3f(0.0));
+  return max(refrSample * 0.45 + detail * detailGain, vec3f(0.0));
 }
 
 // Pass 1b (cullMode: front): crystal-clear smoked dark-amber refraction + normal-oriented side-wall suppression
@@ -265,7 +266,8 @@ fn fs_glass_back(in: VertexOut) -> @location(0) vec4f {
   let cy = evalCausticRibbons(in.localPos + vec3f(0.0, 0.035, 0.0), u.cameraPos.w).fieldVal;
   let fluidGrad = clamp(vec2f(cx - c0, cy - c0) / 0.035, vec2f(-2.0), vec2f(2.0));
   let fluidPerturb = fluidGrad * (0.014 * (1.0 - backSideWallMask));
-  let refractedBg = sampleRefractedBackdrop(fragUv, V, domeN, in.localPos, refractAmp, fluidPerturb);
+  let backDetailGain = mix(6.8, 0.45, backSideWallMask);
+  let refractedBg = sampleRefractedBackdrop(fragUv, V, domeN, in.localPos, refractAmp, fluidPerturb, backDetailGain);
 
   let isAccentTab = in.materialId < 1.5;
   let accentBoost = select(1.0, 1.14, isAccentTab);
@@ -273,14 +275,15 @@ fn fs_glass_back(in: VertexOut) -> @location(0) vec4f {
   let carrierTrans = exp(-SIGMA_CARRIER * 0.28);
   let interiorBack = refractedBg * carrierTrans * accentBoost + vec3f(0.012, 0.0020, 0.0002) * accentBoost;
 
-  let internalRim = pow(max(1.0 - nDotV, 1e-5), 2.8) * isWallOrBevel * mix(1.0, 0.06, backSideWallMask);
-  let backBevel = refractedBg * carrierTrans * mix(0.68, 0.28, backSideWallMask)
-                + vec3f(0.025, 0.005, 0.0005) * accentBoost
+  let backEdgeSoft = smoothstep(0.08, 0.36, nDotV) * smoothstep(0.18, 0.54, abs(N_in.z));
+  let internalRim = pow(max(1.0 - nDotV, 1e-5), 2.8) * isWallOrBevel * mix(1.0, 0.06, backSideWallMask) * backEdgeSoft;
+  let backBevel = refractedBg * carrierTrans * mix(0.68, 0.16, backSideWallMask)
+                + vec3f(0.025, 0.005, 0.0005) * accentBoost * mix(0.28, 1.0, backEdgeSoft)
                 + vec3f(0.68, 0.18, 0.010) * internalRim * accentBoost
                 + vec3f(1.25, 0.55, 0.10) * pow(max(internalRim, 1e-5), 2.4) * 0.45;
 
   let hdrColor = mix(interiorBack, backBevel, max(isWallOrBevel * 0.55, backSideWallMask * 0.85));
-  return vec4f(clamp(hdrColor, vec3f(0.0), vec3f(48.0)), 1.0);
+  return vec4f(clamp(hdrColor, vec3f(0.0), vec3f(22.0)), 1.0);
 }
 
 // Pass 1c (cullMode: back, premultiplied blend: one, one-minus-src-alpha):
@@ -305,7 +308,7 @@ fn fs_glass_front(in: VertexOut) -> @location(0) vec4f {
   let dndu = dpdx(N);
   let dndv = dpdy(N);
   let variance = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.35);
-  let aaRoughSharp = sqrt(0.028 * 0.028 + variance * 0.45);
+  let aaRoughSharp = sqrt(0.036 * 0.036 + variance * 0.50);
   let aaRoughSheen = sqrt(0.15 * 0.15 + variance * 0.35);
   let aaWidth = sqrt(variance);
 
@@ -325,24 +328,26 @@ fn fs_glass_front(in: VertexOut) -> @location(0) vec4f {
   let res = max(u.motion.xy, vec2f(1.0));
   let fragUv = in.clipPos.xy / res;
   let bevelAmp = mix(mix(0.14, 0.42, frontBevelMask), 0.08, sideWallMask);
-  let bevelRefrBg = sampleRefractedBackdrop(fragUv, V, N, in.localPos, bevelAmp, vec2f(0.0));
+  let bevelRefrBg = sampleRefractedBackdrop(fragUv, V, N, in.localPos, bevelAmp, vec2f(0.0), 6.8 * frontFacing);
   let bevelCarrierTrans = exp(-SIGMA_CARRIER * 0.24);
   let bevelRefracted = bevelRefrBg * bevelCarrierTrans * accentBoost;
 
   let sideSpecScale = mix(1.0, 0.06, sideWallMask);
+  let silhouetteFade = smoothstep(0.08, 0.34, nDotV) * smoothstep(0.26, 0.62, frontFacing);
   let fresnel = (0.04 + 0.96 * pow(max(1.0 - nDotV, 1e-5), 4.4)) * mix(1.0, 0.12, sideWallMask);
   let env = sampleAmberStudioEnv(R, aaWidth);
 
   let keyDir = normalize(vec3f(-0.35, 0.82, 0.72));
   let rimDir = normalize(vec3f(0.68, 0.42, 0.56));
-  let specSharp = (evalGGX(N, V, keyDir, aaRoughSharp) * 3.1 + evalGGX(N, V, rimDir, aaRoughSharp) * 1.9) * sideSpecScale;
+  let specSharp = (evalGGX(N, V, keyDir, aaRoughSharp) * 3.1 + evalGGX(N, V, rimDir, aaRoughSharp) * 1.9)
+                * sideSpecScale * silhouetteFade;
   let specSheen = (evalGGX(N, V, keyDir, aaRoughSheen) * 0.88 + evalGGX(N, V, rimDir, aaRoughSheen) * 0.48) * sideSpecScale;
 
   let bevelTopBias = smoothstep(-0.35, 0.75, baseN.y - baseN.x * 0.22);
   let rimTone = mix(vec3f(2.40, 0.68, 0.06), vec3f(5.20, 4.15, 2.95), bevelTopBias);
   let studioDirectional = clamp(dot(env, vec3f(0.24, 0.22, 0.16)) + specSharp * 0.85, 0.0, 2.8);
   let rimHairline = pow(max(1.0 - nDotV, 1e-5), 2.8);
-  let bevelRimGlow = frontBevelMask * frontFacing * rimTone * (0.20 + 1.15 * rimHairline)
+  let bevelRimGlow = frontBevelMask * frontFacing * silhouetteFade * rimTone * (0.20 + 1.15 * rimHairline)
                    * (0.35 + 0.65 * studioDirectional) * sideSpecScale / (1.0 + variance * 2.0);
 
   let meniscusAbsorb = exp(-vec3f(1.35, 3.40, 6.20) * (innerMeniscus * 0.58));
@@ -357,11 +362,11 @@ fn fs_glass_front(in: VertexOut) -> @location(0) vec4f {
   let transmittedInterior = (liquid.radiance + bevelRefracted * frontBevelMask * (1.0 - liquid.alpha))
                           * (1.0 - fresnel) * meniscusAbsorb;
 
-  let glassReflect = env * (fresnel * 1.05 + 0.06 * isInterior) * frontFacing * sideSpecScale
+  let glassReflect = env * (fresnel * 1.05 * silhouetteFade + 0.06 * isInterior) * frontFacing * sideSpecScale
                    + vec3f(5.00, 4.00, 2.90) * specSharp
                    + vec3f(2.40, 0.72, 0.08) * specSheen
                    + bevelRimGlow;
 
-  let outRgb = clamp(transmittedInterior + glassReflect, vec3f(0.0), vec3f(48.0));
+  let outRgb = clamp(transmittedInterior + glassReflect, vec3f(0.0), vec3f(22.0));
   return vec4f(outRgb, outAlpha);
 }

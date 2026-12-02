@@ -1,5 +1,11 @@
-import { VERTEX_STRIDE_BYTES, type LogoGeometryData } from './geometry/ltsLogo.ts';
-import type { LogoRenderer, SceneFrameState } from './renderer.ts';
+import { VERTEX_STRIDE_BYTES, type LogoGeometryData, type MeshBuffers } from './geometry/ltsLogo.ts';
+import {
+  SKILL_INSTANCE_BYTES,
+  SKILL_INSTANCE_FLOATS,
+  type LogoRenderer,
+  type SceneFrameState,
+  type SkillRenderResources,
+} from './renderer.ts';
 
 import bgVsSrc from './shaders/webgl/bg.vert?raw';
 import bgFragBody from './shaders/webgl/bg.frag?raw';
@@ -7,6 +13,9 @@ import commonGlsl from './shaders/webgl/common.glsl?raw';
 import logoVsSrc from './shaders/webgl/logo.vert?raw';
 import glassBackFragBody from './shaders/webgl/glassBack.frag?raw';
 import glassFrontFragBody from './shaders/webgl/glassFront.frag?raw';
+import skillVsSrc from './shaders/webgl/skill.vert?raw';
+import skillBackFragBody from './shaders/webgl/skillBack.frag?raw';
+import skillFrontFragBody from './shaders/webgl/skillFront.frag?raw';
 import compositeVsSrc from './shaders/webgl/composite.vert?raw';
 import compositeFragBody from './shaders/webgl/composite.frag?raw';
 
@@ -33,8 +42,15 @@ interface CompositeProgramUniforms {
   uSceneTex: WebGLUniformLocation | null;
 }
 
+interface SkillProgramUniforms {
+  uCameraPos: WebGLUniformLocation | null;
+  uMotion: WebGLUniformLocation | null;
+  uHdrPass: WebGLUniformLocation | null;
+  uSkillIcons: WebGLUniformLocation | null;
+}
+
 function buildFragmentSource(body: string): string {
-  return `#version 300 es\nprecision highp float;\n${commonGlsl}\n${body}`;
+  return `#version 300 es\nprecision highp float;\nprecision highp sampler2DArray;\n${commonGlsl}\n${body}`;
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
@@ -81,22 +97,47 @@ function createProgram(
   return program;
 }
 
+function getWebGL2Context(canvas: HTMLCanvasElement): WebGL2RenderingContext | null {
+  const attempts: WebGLContextAttributes[] = [
+    {
+      antialias: false,
+      alpha: false,
+      depth: true,
+      preserveDrawingBuffer: true,
+      powerPreference: 'low-power',
+    },
+    {
+      antialias: false,
+      alpha: false,
+      depth: true,
+      preserveDrawingBuffer: true,
+    },
+  ];
+  for (const attrs of attempts) {
+    const ctx = canvas.getContext('webgl2', attrs);
+    if (ctx) return ctx;
+  }
+  return canvas.getContext('webgl2');
+}
+
 export function createWebGL2Renderer(
   canvas: HTMLCanvasElement,
   logoGeo: LogoGeometryData,
   callbacks?: WebGL2Callbacks,
+  skillResources?: SkillRenderResources,
 ): LogoRenderer | null {
-  const glCtx = canvas.getContext('webgl2', {
-    antialias: true,
-    alpha: false,
-    depth: true,
-    powerPreference: 'high-performance',
-  });
+  const glCtx = getWebGL2Context(canvas);
   if (!glCtx) return null;
   const gl: WebGL2RenderingContext = glCtx;
 
   const glassGeo = logoGeo.glass;
   const indexCount = glassGeo.indices.length;
+  const hasSkills = Boolean(skillResources && skillResources.atlas.layerCount > 0);
+  const hasTray = Boolean(hasSkills && skillResources?.trayGeo);
+  let skillsReady = false;
+  const skillIndexCount = hasSkills ? skillResources!.tileGeo.indices.length : 0;
+  const trayIndexCount = hasTray ? skillResources!.trayGeo!.indices.length : 0;
+  const skillInstanceCapacity = hasSkills ? skillResources!.atlas.layerCount : 0;
 
   let disposed = false;
   let contextLost = gl.isContextLost();
@@ -104,6 +145,8 @@ export function createWebGL2Renderer(
   let bgProgram: WebGLProgram | null = null;
   let backProgram: WebGLProgram | null = null;
   let frontProgram: WebGLProgram | null = null;
+  let skillBackProgram: WebGLProgram | null = null;
+  let skillFrontProgram: WebGLProgram | null = null;
   let compositeProgram: WebGLProgram | null = null;
 
   let bgUniforms: BgProgramUniforms = { uResolution: null, uShakeNdc: null, uHdrPass: null };
@@ -121,12 +164,33 @@ export function createWebGL2Renderer(
     uMotion: null,
     uHdrPass: null,
   };
+  let skillBackUniforms: SkillProgramUniforms = {
+    uCameraPos: null,
+    uMotion: null,
+    uHdrPass: null,
+    uSkillIcons: null,
+  };
+  let skillFrontUniforms: SkillProgramUniforms = {
+    uCameraPos: null,
+    uMotion: null,
+    uHdrPass: null,
+    uSkillIcons: null,
+  };
   let compositeUniforms: CompositeProgramUniforms = { uSceneTex: null };
 
   let quadVao: WebGLVertexArrayObject | null = null;
   let logoVao: WebGLVertexArrayObject | null = null;
   let vbo: WebGLBuffer | null = null;
   let ibo: WebGLBuffer | null = null;
+  let skillVao: WebGLVertexArrayObject | null = null;
+  let skillVbo: WebGLBuffer | null = null;
+  let skillIbo: WebGLBuffer | null = null;
+  let skillInstanceVbo: WebGLBuffer | null = null;
+  let trayVao: WebGLVertexArrayObject | null = null;
+  let trayVbo: WebGLBuffer | null = null;
+  let trayIbo: WebGLBuffer | null = null;
+  let trayInstanceVbo: WebGLBuffer | null = null;
+  let skillIconArrayTex: WebGLTexture | null = null;
 
   let hdrFboCapable = false;
   let hdrFbo: WebGLFramebuffer | null = null;
@@ -154,40 +218,98 @@ export function createWebGL2Renderer(
     }
   }
 
+  function resetGlHandles(): void {
+    hdrFbo = null;
+    hdrColorTex = null;
+    hdrDepthRb = null;
+    bgProgram = null;
+    backProgram = null;
+    frontProgram = null;
+    skillBackProgram = null;
+    skillFrontProgram = null;
+    compositeProgram = null;
+    quadVao = null;
+    logoVao = null;
+    vbo = null;
+    ibo = null;
+    skillVao = null;
+    skillVbo = null;
+    skillIbo = null;
+    skillInstanceVbo = null;
+    trayVao = null;
+    trayVbo = null;
+    trayIbo = null;
+    trayInstanceVbo = null;
+    skillIconArrayTex = null;
+    skillsReady = false;
+  }
+
   function destroyGlObjects(): void {
     destroyHdrFbo();
-    if (bgProgram) {
-      gl.deleteProgram(bgProgram);
-      bgProgram = null;
+    if (bgProgram) gl.deleteProgram(bgProgram);
+    if (backProgram) gl.deleteProgram(backProgram);
+    if (frontProgram) gl.deleteProgram(frontProgram);
+    if (skillBackProgram) gl.deleteProgram(skillBackProgram);
+    if (skillFrontProgram) gl.deleteProgram(skillFrontProgram);
+    if (compositeProgram) gl.deleteProgram(compositeProgram);
+    if (quadVao) gl.deleteVertexArray(quadVao);
+    if (logoVao) gl.deleteVertexArray(logoVao);
+    if (vbo) gl.deleteBuffer(vbo);
+    if (ibo) gl.deleteBuffer(ibo);
+    if (skillVao) gl.deleteVertexArray(skillVao);
+    if (skillVbo) gl.deleteBuffer(skillVbo);
+    if (skillIbo) gl.deleteBuffer(skillIbo);
+    if (skillInstanceVbo) gl.deleteBuffer(skillInstanceVbo);
+    if (trayVao) gl.deleteVertexArray(trayVao);
+    if (trayVbo) gl.deleteBuffer(trayVbo);
+    if (trayIbo) gl.deleteBuffer(trayIbo);
+    if (trayInstanceVbo) gl.deleteBuffer(trayInstanceVbo);
+    if (skillIconArrayTex) gl.deleteTexture(skillIconArrayTex);
+    resetGlHandles();
+  }
+
+  function bindMeshAttributes(): void {
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 24);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 28);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 32);
+  }
+
+  function createSkillVaoSet(meshData: MeshBuffers, instanceCapacity: number) {
+    const meshVao = gl.createVertexArray();
+    const meshVbo = gl.createBuffer();
+    const meshIbo = gl.createBuffer();
+    const instVbo = gl.createBuffer();
+    if (!meshVao || !meshVbo || !meshIbo || !instVbo) {
+      if (meshVao) gl.deleteVertexArray(meshVao);
+      if (meshVbo) gl.deleteBuffer(meshVbo);
+      if (meshIbo) gl.deleteBuffer(meshIbo);
+      if (instVbo) gl.deleteBuffer(instVbo);
+      return null;
     }
-    if (backProgram) {
-      gl.deleteProgram(backProgram);
-      backProgram = null;
+
+    gl.bindVertexArray(meshVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, meshVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, meshData.vertices, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshIbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, meshData.indices, gl.STATIC_DRAW);
+    bindMeshAttributes();
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, instanceCapacity * SKILL_INSTANCE_BYTES, gl.DYNAMIC_DRAW);
+    for (let loc = 5; loc <= 14; loc++) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, SKILL_INSTANCE_BYTES, (loc - 5) * 16);
+      gl.vertexAttribDivisor(loc, 1);
     }
-    if (frontProgram) {
-      gl.deleteProgram(frontProgram);
-      frontProgram = null;
-    }
-    if (compositeProgram) {
-      gl.deleteProgram(compositeProgram);
-      compositeProgram = null;
-    }
-    if (quadVao) {
-      gl.deleteVertexArray(quadVao);
-      quadVao = null;
-    }
-    if (logoVao) {
-      gl.deleteVertexArray(logoVao);
-      logoVao = null;
-    }
-    if (vbo) {
-      gl.deleteBuffer(vbo);
-      vbo = null;
-    }
-    if (ibo) {
-      gl.deleteBuffer(ibo);
-      ibo = null;
-    }
+    gl.bindVertexArray(null);
+    return { vao: meshVao, vbo: meshVbo, ibo: meshIbo, instanceVbo: instVbo };
   }
 
   function getLogoUniforms(program: WebGLProgram): LogoProgramUniforms {
@@ -197,6 +319,15 @@ export function createWebGL2Renderer(
       uCameraPos: gl.getUniformLocation(program, 'uCameraPos'),
       uMotion: gl.getUniformLocation(program, 'uMotion'),
       uHdrPass: gl.getUniformLocation(program, 'uHdrPass'),
+    };
+  }
+
+  function getSkillUniforms(program: WebGLProgram): SkillProgramUniforms {
+    return {
+      uCameraPos: gl.getUniformLocation(program, 'uCameraPos'),
+      uMotion: gl.getUniformLocation(program, 'uMotion'),
+      uHdrPass: gl.getUniformLocation(program, 'uHdrPass'),
+      uSkillIcons: gl.getUniformLocation(program, 'uSkillIcons'),
     };
   }
 
@@ -216,6 +347,23 @@ export function createWebGL2Renderer(
     if (!pBg || !pBack || !pFront || !pComposite) {
       destroyGlObjects();
       return false;
+    }
+
+    if (hasSkills) {
+      const pSkillBack = createProgram(gl, skillVsSrc, buildFragmentSource(skillBackFragBody));
+      const pSkillFront = createProgram(gl, skillVsSrc, buildFragmentSource(skillFrontFragBody));
+      if (pSkillBack && pSkillFront) {
+        skillBackProgram = pSkillBack;
+        skillFrontProgram = pSkillFront;
+        skillBackUniforms = getSkillUniforms(pSkillBack);
+        skillFrontUniforms = getSkillUniforms(pSkillFront);
+        skillsReady = true;
+      } else {
+        if (pSkillBack) gl.deleteProgram(pSkillBack);
+        if (pSkillFront) gl.deleteProgram(pSkillFront);
+        console.warn('[WebGL2] Skill shaders failed to compile; continuing with logo only.');
+        skillsReady = false;
+      }
     }
 
     bgUniforms = {
@@ -243,25 +391,84 @@ export function createWebGL2Renderer(
     gl.bufferData(gl.ARRAY_BUFFER, glassGeo.vertices, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, glassGeo.indices, gl.STATIC_DRAW);
+    bindMeshAttributes();
 
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 12);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 24);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 28);
-    gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, VERTEX_STRIDE_BYTES, 32);
+    if (skillsReady && skillResources) {
+      const skillSet = createSkillVaoSet(skillResources.tileGeo, skillInstanceCapacity);
+      skillIconArrayTex = gl.createTexture();
+      if (!skillSet || !skillIconArrayTex) {
+        if (skillSet) {
+          gl.deleteVertexArray(skillSet.vao);
+          gl.deleteBuffer(skillSet.vbo);
+          gl.deleteBuffer(skillSet.ibo);
+          gl.deleteBuffer(skillSet.instanceVbo);
+        }
+        if (skillIconArrayTex) gl.deleteTexture(skillIconArrayTex);
+        skillVao = null;
+        skillVbo = null;
+        skillIbo = null;
+        skillInstanceVbo = null;
+        skillIconArrayTex = null;
+        skillsReady = false;
+      } else {
+        skillVao = skillSet.vao;
+        skillVbo = skillSet.vbo;
+        skillIbo = skillSet.ibo;
+        skillInstanceVbo = skillSet.instanceVbo;
+
+        const { atlas } = skillResources;
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, skillIconArrayTex);
+        gl.texStorage3D(
+          gl.TEXTURE_2D_ARRAY,
+          atlas.mipLevels,
+          gl.SRGB8_ALPHA8,
+          atlas.size,
+          atlas.size,
+          atlas.layerCount,
+        );
+        for (let layer = 0; layer < atlas.layerCount; layer++) {
+          const mips = atlas.layers[layer];
+          for (let mip = 0; mip < atlas.mipLevels; mip++) {
+            const mipCanvas = mips[mip];
+            gl.texSubImage3D(
+              gl.TEXTURE_2D_ARRAY,
+              mip,
+              0,
+              0,
+              layer,
+              mipCanvas.width,
+              mipCanvas.height,
+              1,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              mipCanvas,
+            );
+          }
+        }
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+
+        if (hasTray && skillResources.trayGeo) {
+          const traySet = createSkillVaoSet(skillResources.trayGeo, 1);
+          if (traySet) {
+            trayVao = traySet.vao;
+            trayVbo = traySet.vbo;
+            trayIbo = traySet.ibo;
+            trayInstanceVbo = traySet.instanceVbo;
+          }
+        }
+      }
+    }
 
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
 
-    hdrFboCapable =
-      gl.getExtension('EXT_color_buffer_float') !== null ||
-      gl.getExtension('EXT_color_buffer_half_float') !== null;
+    // Direct sRGB framebuffer avoids 16-bit half-float FBO + Pass 4 composite overhead on software drivers.
+    hdrFboCapable = false;
 
     curWidth = 0;
     curHeight = 0;
@@ -325,6 +532,18 @@ export function createWebGL2Renderer(
     gl.uniform1f(uniforms.uHdrPass, hdrFlag);
   }
 
+  function bindSkillUniforms(
+    uniforms: SkillProgramUniforms,
+    frame: SceneFrameState,
+    width: number,
+    height: number,
+    hdrFlag: number,
+  ): void {
+    gl.uniform4f(uniforms.uCameraPos, frame.cameraX, frame.cameraY, frame.cameraZ, frame.elapsedTime);
+    gl.uniform4f(uniforms.uMotion, width, height, frame.shakeNdcX, frame.shakeNdcY);
+    gl.uniform1f(uniforms.uHdrPass, hdrFlag);
+  }
+
   if (!initResources()) {
     return null;
   }
@@ -333,17 +552,7 @@ export function createWebGL2Renderer(
     event.preventDefault();
     if (disposed) return;
     contextLost = true;
-    hdrFbo = null;
-    hdrColorTex = null;
-    hdrDepthRb = null;
-    bgProgram = null;
-    backProgram = null;
-    frontProgram = null;
-    compositeProgram = null;
-    quadVao = null;
-    logoVao = null;
-    vbo = null;
-    ibo = null;
+    resetGlHandles();
     callbacks?.onContextLost?.();
   };
 
@@ -434,6 +643,80 @@ export function createWebGL2Renderer(
       bindLogoUniforms(frontUniforms, frame, targetW, targetH, hdrFlag);
       gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
 
+      // Pass 3b: Instanced Liquid Glass Skill Tiles (+ optional Studying crystal tray)
+      const activeSkillCount =
+        skillsReady &&
+        skillBackProgram &&
+        skillFrontProgram &&
+        skillVao &&
+        skillInstanceVbo &&
+        skillIconArrayTex &&
+        frame.skillInstances &&
+        frame.skillCount &&
+        frame.skillCount > 0
+          ? Math.min(frame.skillCount, skillInstanceCapacity)
+          : 0;
+      const activeTray = Boolean(
+        skillsReady &&
+          hasTray &&
+          skillBackProgram &&
+          skillFrontProgram &&
+          trayVao &&
+          trayInstanceVbo &&
+          skillIconArrayTex &&
+          frame.trayInstance &&
+          frame.trayInstance.length >= SKILL_INSTANCE_FLOATS,
+      );
+
+      if (skillBackProgram && skillFrontProgram && skillIconArrayTex && (activeTray || activeSkillCount > 0)) {
+        const backProg = skillBackProgram;
+        const frontProg = skillFrontProgram;
+        const iconTex = skillIconArrayTex;
+        const drawSkillMesh = (
+          vao: WebGLVertexArrayObject,
+          instVbo: WebGLBuffer,
+          instData: Float32Array,
+          idxCount: number,
+          instCount: number,
+        ) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, instData, 0, instCount * SKILL_INSTANCE_FLOATS);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+          gl.bindVertexArray(vao);
+
+          gl.depthMask(false);
+          gl.cullFace(gl.FRONT);
+          gl.disable(gl.BLEND);
+          gl.useProgram(backProg);
+          bindSkillUniforms(skillBackUniforms, frame, targetW, targetH, hdrFlag);
+          gl.drawElementsInstanced(gl.TRIANGLES, idxCount, gl.UNSIGNED_INT, 0, instCount);
+
+          gl.depthMask(true);
+          gl.cullFace(gl.BACK);
+          gl.enable(gl.BLEND);
+          if (useHdr) {
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          } else {
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          }
+          gl.useProgram(frontProg);
+          bindSkillUniforms(skillFrontUniforms, frame, targetW, targetH, hdrFlag);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, iconTex);
+          gl.uniform1i(skillFrontUniforms.uSkillIcons, 0);
+          gl.drawElementsInstanced(gl.TRIANGLES, idxCount, gl.UNSIGNED_INT, 0, instCount);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        };
+
+        if (activeTray && trayVao && trayInstanceVbo && frame.trayInstance) {
+          drawSkillMesh(trayVao, trayInstanceVbo, frame.trayInstance, trayIndexCount, 1);
+        }
+        if (activeSkillCount > 0 && skillVao && skillInstanceVbo && frame.skillInstances) {
+          drawSkillMesh(skillVao, skillInstanceVbo, frame.skillInstances, skillIndexCount, activeSkillCount);
+        }
+      }
+
       // Pass 4: Composite linear HDR FBO to sRGB default framebuffer
       if (useHdr && hdrColorTex) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -462,17 +745,7 @@ export function createWebGL2Renderer(
       if (!gl.isContextLost()) {
         destroyGlObjects();
       } else {
-        hdrFbo = null;
-        hdrColorTex = null;
-        hdrDepthRb = null;
-        bgProgram = null;
-        backProgram = null;
-        frontProgram = null;
-        compositeProgram = null;
-        quadVao = null;
-        logoVao = null;
-        vbo = null;
-        ibo = null;
+        resetGlHandles();
       }
     },
   };

@@ -1,12 +1,21 @@
 import './style.css';
 
-import { BreakthroughChoreography } from './animation/choreography.ts';
+import { BreakthroughChoreography, getSkillTiming } from './animation/choreography.ts';
 import { CameraController } from './camera/camera.ts';
-import { MAX_DPR } from './config/renderConfig.ts';
+import { LOCKED_PITCH, MAX_DPR } from './config/renderConfig.ts';
+import { loadSkills, loadStudyingSkills } from './data/skills.ts';
 import { buildLogoGeometry } from './geometry/ltsLogo.ts';
-import { createWebGPURenderer, type LogoRenderer } from './renderer.ts';
+import { buildSkillTileGeometry, buildSkillTrayGeometry } from './geometry/skillTile.ts';
+import {
+  createWebGPURenderer,
+  SKILL_INSTANCE_FLOATS,
+  type LogoRenderer,
+  type SkillRenderResources,
+} from './renderer.ts';
+import { mountMinimalPage } from './ui/minimalPage.ts';
+import { buildSkillIconAtlas } from './ui/skillAtlas.ts';
+import { SkillOverlayController } from './ui/skillOverlay.ts';
 import { TextRevealController } from './ui/textReveal.ts';
-import { createWebGL2Renderer } from './webglFallback.ts';
 
 function showFallbackError(message: string): void {
   const fallback = document.querySelector<HTMLElement>('#gpu-fallback');
@@ -15,18 +24,11 @@ function showFallbackError(message: string): void {
   fallback.hidden = false;
 }
 
-function showBackendNotice(message: string): void {
-  const notice = document.querySelector<HTMLElement>('#backend-notice');
-  if (!notice) return;
-  notice.textContent = message;
-  notice.hidden = false;
-}
-
 function computeCanvasPixelsFromRect(canvas: HTMLCanvasElement): { width: number; height: number } {
-  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
   const rect = canvas.getBoundingClientRect();
   const cssW = rect.width > 0 ? rect.width : window.innerWidth;
   const cssH = rect.height > 0 ? rect.height : window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
   return {
     width: Math.max(0, Math.floor(cssW * dpr)),
     height: Math.max(0, Math.floor(cssH * dpr)),
@@ -38,13 +40,101 @@ async function init(): Promise<void> {
   if (!canvasEl) return;
   const canvas = canvasEl;
 
+  const mainSkills = loadSkills();
+  const studyingSkills = loadStudyingSkills();
+  const allSkills = [...mainSkills, ...studyingSkills];
+
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const heroTextEl = document.querySelector<HTMLElement>('#hero-text');
+  const cornerWidgetsEl = document.querySelector<HTMLElement>('#corner-widgets');
+  const studyingHeaderEl = document.querySelector<HTMLElement>('#studying-header');
+  const hitLayerEl = document.querySelector<HTMLElement>('#skill-hit-layer');
+  const hovercardEl = document.querySelector<HTMLElement>('#skill-hovercard');
+  const minimalPageEl = document.querySelector<HTMLElement>('#minimal-page');
+  const backendNoticeEl = document.querySelector<HTMLElement>('#backend-notice');
+
+  let requestRenderLoopRef: (() => void) | null = null;
+  const skillOverlay =
+    hitLayerEl && hovercardEl && allSkills.length > 0
+      ? new SkillOverlayController(hitLayerEl, hovercardEl, allSkills, () => {
+          if (reducedMotionQuery.matches) {
+            requestRenderLoopRef?.();
+          }
+        })
+      : null;
+
+  let tornDown = false;
+  let minimalMode = false;
+  let cleanupWebGpuListeners: (() => void) | null = null;
+
+  const onMinimalResize = (): void => {
+    skillOverlay?.refreshActivePosition();
+  };
+
+  function enterMinimalMode(): void {
+    if (minimalMode || tornDown) return;
+    minimalMode = true;
+    cleanupWebGpuListeners?.();
+    cleanupWebGpuListeners = null;
+
+    document.documentElement.classList.add('is-minimal');
+    canvas.hidden = true;
+    if (heroTextEl) heroTextEl.hidden = true;
+    if (cornerWidgetsEl) cornerWidgetsEl.hidden = true;
+    if (studyingHeaderEl) studyingHeaderEl.hidden = true;
+    if (hitLayerEl) hitLayerEl.hidden = true;
+    if (backendNoticeEl) backendNoticeEl.hidden = true;
+
+    if (minimalPageEl) {
+      mountMinimalPage(minimalPageEl, mainSkills, studyingSkills, skillOverlay);
+      window.addEventListener('resize', onMinimalResize);
+    } else {
+      showFallbackError('WebGPU недоступний у цьому браузері.');
+    }
+  }
+
+  function registerMinimalPageHide(): void {
+    const onMinimalPageHide = (event: PageTransitionEvent): void => {
+      if (event.persisted) return;
+      tornDown = true;
+      window.removeEventListener('resize', onMinimalResize);
+      window.removeEventListener('pagehide', onMinimalPageHide);
+      skillOverlay?.dispose();
+    };
+    window.addEventListener('pagehide', onMinimalPageHide);
+  }
+
+  if (!('gpu' in navigator)) {
+    enterMinimalMode();
+    registerMinimalPageHide();
+    return;
+  }
+
   const logoGeo = buildLogoGeometry();
   const logoHalfW = (logoGeo.bounds.maxX - logoGeo.bounds.minX) * 0.5;
   const logoHalfH = (logoGeo.bounds.maxY - logoGeo.bounds.minY) * 0.5;
   const logoMinX = logoGeo.bounds.minX;
 
+  const tileGeo = buildSkillTileGeometry();
+  const trayGeo = studyingSkills.length > 0 ? buildSkillTrayGeometry() : undefined;
+  const skillAtlas = allSkills.length > 0 ? await buildSkillIconAtlas(allSkills) : null;
+  const skillResources: SkillRenderResources | undefined =
+    skillAtlas && skillAtlas.layerCount > 0 ? { tileGeo, trayGeo, atlas: skillAtlas } : undefined;
+  const skillInstances =
+    skillResources && allSkills.length > 0
+      ? new Float32Array(allSkills.length * SKILL_INSTANCE_FLOATS)
+      : undefined;
+  const trayInstance =
+    skillResources?.trayGeo && studyingSkills.length > 0
+      ? new Float32Array(SKILL_INSTANCE_FLOATS)
+      : undefined;
+  const skillHoverValues = new Float32Array(allSkills.length);
+  const skillTiltX = new Float32Array(allSkills.length);
+  const skillTiltY = new Float32Array(allSkills.length);
+
   const camera = new CameraController(logoHalfW, logoHalfH);
   const choreo = new BreakthroughChoreography();
+  choreo.setSkillCount(mainSkills.length, studyingSkills.length);
 
   const initialSize = computeCanvasPixelsFromRect(canvas);
   let pendingWidth = initialSize.width;
@@ -59,8 +149,6 @@ async function init(): Promise<void> {
   let rendererPaused = false;
   let recoveryInProgress = false;
   let webgpuRetryUsed = false;
-  let tornDown = false;
-
   let rafId = 0;
   let lastTime = 0;
   let elapsedTime = 0;
@@ -74,7 +162,15 @@ async function init(): Promise<void> {
   }
 
   function requestRenderLoop(): void {
-    if (tornDown || document.hidden || isSkipped || rendererPaused || recoveryInProgress || !currentRenderer) {
+    if (
+      tornDown ||
+      minimalMode ||
+      document.hidden ||
+      isSkipped ||
+      rendererPaused ||
+      recoveryInProgress ||
+      !currentRenderer
+    ) {
       return;
     }
     if (pendingWidth <= 0 || pendingHeight <= 0) return;
@@ -83,49 +179,54 @@ async function init(): Promise<void> {
       rafId = requestAnimationFrame(renderFrame);
     }
   }
+  requestRenderLoopRef = requestRenderLoop;
 
-  function activateWebGL2(fallbackPrefix?: string): boolean {
-    const glRenderer = createWebGL2Renderer(canvas, logoGeo, {
-      onContextLost: () => {
-        rendererPaused = true;
-        stopRenderLoop();
-      },
-      onContextRestored: () => {
-        if (tornDown) return;
-        rendererPaused = false;
-        const size = computeCanvasPixelsFromRect(canvas);
-        pendingWidth = size.width;
-        pendingHeight = size.height;
-        if (pendingWidth > 0 && pendingHeight > 0) {
-          camera.updateMetrics(pendingWidth, pendingHeight);
-          currentRenderer?.resize(pendingWidth, pendingHeight);
-        }
-        requestRenderLoop();
-      },
-    });
-    if (!glRenderer) return false;
+  let canvasListenersAttached = false;
 
-    currentRenderer = glRenderer;
-    rendererPaused = false;
-    if (fallbackPrefix) {
-      showBackendNotice(`${fallbackPrefix} Працює резервний WebGL2-рендерер.`);
+  const onCanvasClick = (): void => {
+    if (canvas.dataset.clickReplay === 'true') {
+      triggerReplay();
     }
-    if (pendingWidth > 0 && pendingHeight > 0) {
-      currentRenderer.resize(pendingWidth, pendingHeight);
+  };
+
+  const onContentVisibilityChange = (event: Event): void => {
+    const cvEvent = event as Event & { skipped?: boolean };
+    isSkipped = Boolean(cvEvent.skipped);
+    if (isSkipped) {
+      stopRenderLoop();
+    } else {
+      requestRenderLoop();
     }
-    return true;
+  };
+
+  function bindCanvasListeners(target: HTMLCanvasElement): void {
+    if (canvasListenersAttached) return;
+    target.addEventListener('click', onCanvasClick);
+    target.addEventListener('contentvisibilityautostatechange', onContentVisibilityChange);
+    canvasListenersAttached = true;
   }
 
-  async function handleWebGPUDeviceLost(reason: string): Promise<void> {
-    if (tornDown || recoveryInProgress) return;
+  function unbindCanvasListeners(target: HTMLCanvasElement): void {
+    if (!canvasListenersAttached) return;
+    target.removeEventListener('click', onCanvasClick);
+    target.removeEventListener('contentvisibilityautostatechange', onContentVisibilityChange);
+    canvasListenersAttached = false;
+  }
+
+  async function handleWebGPUDeviceLost(_reason: string): Promise<void> {
+    if (tornDown || minimalMode || recoveryInProgress) return;
     recoveryInProgress = true;
     stopRenderLoop();
     currentRenderer = null;
 
-    let failureReason = reason;
     if (!webgpuRetryUsed) {
       webgpuRetryUsed = true;
-      const retryResult = await createWebGPURenderer(canvas, logoGeo, handleWebGPUDeviceLost);
+      const retryResult = await createWebGPURenderer(
+        canvas,
+        logoGeo,
+        handleWebGPUDeviceLost,
+        skillResources,
+      );
       if (tornDown) {
         retryResult.renderer?.dispose();
         recoveryInProgress = false;
@@ -141,43 +242,44 @@ async function init(): Promise<void> {
         requestRenderLoop();
         return;
       }
-      if (retryResult.reason) {
-        failureReason = retryResult.reason;
-      }
     }
 
-    const ok = activateWebGL2(failureReason);
     recoveryInProgress = false;
-    if (ok) {
-      requestRenderLoop();
-    } else {
-      showFallbackError(
-        failureReason || 'У цьому браузері не підтримуються ані WebGPU, ані WebGL2.',
-      );
-    }
+    enterMinimalMode();
   }
 
-  const webgpuResult = await createWebGPURenderer(canvas, logoGeo, handleWebGPUDeviceLost);
+  const webgpuResult = await createWebGPURenderer(
+    canvas,
+    logoGeo,
+    handleWebGPUDeviceLost,
+    skillResources,
+  );
   if (tornDown) {
     webgpuResult.renderer?.dispose();
     return;
   }
 
-  if (webgpuResult.renderer) {
-    currentRenderer = webgpuResult.renderer;
-  } else {
-    const ok = activateWebGL2(webgpuResult.reason ?? 'WebGPU-адаптер недоступний.');
-    if (!ok) {
-      showFallbackError(
-        webgpuResult.reason ?? 'У цьому браузері не підтримуються ані WebGPU, ані WebGL2.',
-      );
-      return;
-    }
+  if (!webgpuResult.renderer) {
+    enterMinimalMode();
+    registerMinimalPageHide();
+    return;
   }
 
-  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const heroTextEl = document.querySelector<HTMLElement>('#hero-text');
+  currentRenderer = webgpuResult.renderer;
   const textReveal = heroTextEl ? new TextRevealController(heroTextEl) : null;
+  const lastSkillStartSec = mainSkills.length > 0 ? getSkillTiming(mainSkills.length - 1).startSec : 0;
+  let lastDockVisible = false;
+  let lastStudyingVisible = false;
+  let lastStudyingHeaderKey = '';
+  let heroBottomRatio = 0.50;
+
+  const measureHeroBottomRatio = (): void => {
+    if (!heroTextEl || window.innerHeight <= 0) return;
+    const rect = heroTextEl.getBoundingClientRect();
+    if (rect.height > 0) {
+      heroBottomRatio = rect.bottom / window.innerHeight;
+    }
+  };
 
   const getChoreoMetrics = () => ({
     visibleHalfW: camera.visibleHalfW,
@@ -193,12 +295,56 @@ async function init(): Promise<void> {
     textReveal.update(
       choreo.phase === 'textReveal',
       choreo.textRevealTime,
-      choreo.phase === 'settled',
+      choreo.phase === 'skillsReveal' || choreo.phase === 'settled',
     );
+  }
+
+  function syncCornerDock(): void {
+    if (!cornerWidgetsEl) return;
+    const visible =
+      choreo.phase === 'settled' ||
+      (choreo.phase === 'skillsReveal' && choreo.skillRevealTime >= lastSkillStartSec);
+    if (visible === lastDockVisible) return;
+    lastDockVisible = visible;
+    cornerWidgetsEl.dataset.visible = visible ? 'true' : 'false';
+  }
+
+  function syncStudyingHeader(): void {
+    if (!studyingHeaderEl || studyingSkills.length === 0) return;
+    const visible =
+      choreo.phase === 'settled' ||
+      (choreo.phase === 'skillsReveal' && choreo.studyingHeaderReveal >= 0.45);
+    if (visible) {
+      const layout = choreo.evalStudyingLayout(getChoreoMetrics(), heroBottomRatio);
+      const cssW = window.innerWidth || pendingWidth;
+      const cssH = window.innerHeight || pendingHeight;
+      const persp = camera.cameraZ / Math.max(0.001, camera.cameraZ - layout.trayZ);
+      const headerTopScreenY = layout.headerTopY * persp;
+      const tileTopScreenY = layout.headerBottomY;
+      const bandCenterY = headerTopScreenY * 0.58 + tileTopScreenY * 0.42;
+      const bandRect = camera.projectWorldRectToCss(0, bandCenterY, layout.trayWidth * persp, cssW, cssH);
+      const cx = Math.round(bandRect.left + bandRect.size * 0.5);
+      const cy = Math.round(bandRect.top + bandRect.size * 0.5);
+      const cw = Math.round(bandRect.size);
+      const key = `${cx}:${cy}:${cw}`;
+      if (key !== lastStudyingHeaderKey) {
+        lastStudyingHeaderKey = key;
+        studyingHeaderEl.style.setProperty('--studying-x', `${cx}px`);
+        studyingHeaderEl.style.setProperty('--studying-y', `${cy}px`);
+        studyingHeaderEl.style.setProperty('--studying-w', `${cw}px`);
+      }
+    }
+    if (visible !== lastStudyingVisible) {
+      lastStudyingVisible = visible;
+      studyingHeaderEl.dataset.visible = visible ? 'true' : 'false';
+    }
   }
 
   choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, false);
   syncTextOverlay();
+  syncCornerDock();
+  measureHeroBottomRatio();
+  syncStudyingHeader();
 
   function applyPendingResize(nextW: number, nextH: number): void {
     const w = Math.max(0, Math.floor(nextW));
@@ -221,13 +367,23 @@ async function init(): Promise<void> {
 
     camera.updateMetrics(w, h);
     syncTextOverlay();
+    measureHeroBottomRatio();
+    syncStudyingHeader();
     currentRenderer?.resize(w, h);
     requestRenderLoop();
   }
 
   function renderFrame(now: number): void {
     rafId = 0;
-    if (tornDown || document.hidden || isSkipped || rendererPaused || recoveryInProgress || !currentRenderer) {
+    if (
+      tornDown ||
+      minimalMode ||
+      document.hidden ||
+      isSkipped ||
+      rendererPaused ||
+      recoveryInProgress ||
+      !currentRenderer
+    ) {
       return;
     }
     if (pendingWidth <= 0 || pendingHeight <= 0) return;
@@ -239,14 +395,16 @@ async function init(): Promise<void> {
     const rawDt = Math.min(0.033, Math.max(0.001, (now - lastTime) * 0.001));
     lastTime = now;
 
-    if (!reducedMotionQuery.matches) {
+    const reduceMotion = reducedMotionQuery.matches;
+    if (!reduceMotion) {
       elapsedTime += rawDt;
     } else if (elapsedTime === 0) {
       elapsedTime = 2.6;
     }
 
+    const metrics = getChoreoMetrics();
     camera.updateMetrics(pendingWidth, pendingHeight);
-    choreo.step(rawDt, getChoreoMetrics());
+    choreo.step(rawDt, metrics);
     camera.updateMatrices(
       pendingWidth,
       pendingHeight,
@@ -257,6 +415,130 @@ async function init(): Promise<void> {
       choreo.shakeY,
     );
     syncTextOverlay();
+    syncCornerDock();
+    syncStudyingHeader();
+
+    let activeSkillCount = 0;
+    let hasActiveTray = false;
+    const isSkillsSettled = choreo.phase === 'settled';
+    skillOverlay?.setEnabled(isSkillsSettled);
+
+    const writeGlassInstance = (
+      outBuf: Float32Array,
+      base: number,
+      x: number,
+      y: number,
+      z: number,
+      scale: number,
+      rotX: number,
+      rotY: number,
+      rotZ: number,
+      sigma: readonly [number, number, number],
+      layerIdx: number,
+      rimTint: readonly [number, number, number],
+      iconReveal: number,
+    ): void => {
+      camera.writeTileMatrices(x, y, z, scale, rotX, rotY, rotZ, outBuf, base, base + 16);
+      outBuf[base + 32] = sigma[0];
+      outBuf[base + 33] = sigma[1];
+      outBuf[base + 34] = sigma[2];
+      outBuf[base + 35] = layerIdx;
+      outBuf[base + 36] = rimTint[0];
+      outBuf[base + 37] = rimTint[1];
+      outBuf[base + 38] = rimTint[2];
+      outBuf[base + 39] = iconReveal;
+    };
+
+    const shouldPopulateSkills =
+      skillInstances &&
+      allSkills.length > 0 &&
+      (choreo.phase === 'skillsReveal' || isSkillsSettled);
+
+    if (shouldPopulateSkills) {
+      if (trayInstance && studyingSkills.length > 0) {
+        const trayPose = choreo.evalStudyingTrayPose(metrics, heroBottomRatio);
+        if (trayPose.visible) {
+          writeGlassInstance(
+            trayInstance,
+            0,
+            trayPose.x,
+            trayPose.y,
+            trayPose.z,
+            trayPose.scale,
+            LOCKED_PITCH,
+            trayPose.rotY,
+            trayPose.rotZ,
+            [0.04, 0.04, 0.06],
+            0,
+            [0.85, 0.92, 1.05],
+            0,
+          );
+          hasActiveTray = true;
+        }
+      }
+
+      const hoverSnap = skillOverlay?.getSnapshot();
+      const hoverActiveIdx = isSkillsSettled ? (hoverSnap?.activeIndex ?? -1) : -1;
+      const snapHover = reduceMotion;
+      const springAlpha = snapHover ? 1 : 1 - Math.exp(-rawDt * 14);
+      const tiltAlpha = snapHover ? 1 : 1 - Math.exp(-rawDt * 16);
+      const cssW = window.innerWidth || pendingWidth;
+      const cssH = window.innerHeight || pendingHeight;
+
+      for (let i = 0; i < allSkills.length; i++) {
+        const pose =
+          i < mainSkills.length
+            ? choreo.evalSkillPose(i, metrics, heroBottomRatio)
+            : choreo.evalStudyingSkillPose(i - mainSkills.length, metrics, heroBottomRatio);
+        if (!pose.visible) continue;
+
+        const isHovered = i === hoverActiveIdx;
+        const targetH = isHovered ? 1 : 0;
+        skillHoverValues[i] += (targetH - skillHoverValues[i]) * springAlpha;
+        if (skillHoverValues[i] < 0.001) skillHoverValues[i] = 0;
+        const h = skillHoverValues[i];
+
+        const tgtTiltX = isHovered && !snapHover ? (hoverSnap?.tiltX ?? 0) : 0;
+        const tgtTiltY = isHovered && !snapHover ? (hoverSnap?.tiltY ?? 0) : 0;
+        skillTiltX[i] += (tgtTiltX - skillTiltX[i]) * tiltAlpha;
+        skillTiltY[i] += (tgtTiltY - skillTiltY[i]) * tiltAlpha;
+
+        const hoverLift = snapHover ? 0 : h;
+        const renderScale = pose.scale * (1 + 0.085 * hoverLift);
+        const renderZ = pose.z + 0.09 * hoverLift;
+        const renderRotX = LOCKED_PITCH + skillTiltX[i] * hoverLift;
+        const renderRotY = pose.rotY + skillTiltY[i] * hoverLift;
+        const rimBoost = 1.0 + 0.48 * h;
+
+        const skill = allSkills[i];
+        writeGlassInstance(
+          skillInstances,
+          activeSkillCount * SKILL_INSTANCE_FLOATS,
+          pose.x,
+          pose.y,
+          renderZ,
+          renderScale,
+          renderRotX,
+          renderRotY,
+          pose.rotZ,
+          skill.sigma,
+          i,
+          [skill.rimTint[0] * rimBoost, skill.rimTint[1] * rimBoost, skill.rimTint[2] * rimBoost],
+          pose.iconReveal,
+        );
+        activeSkillCount++;
+
+        if (isSkillsSettled && skillOverlay) {
+          skillOverlay.updateButtonRect(
+            i,
+            camera.projectWorldRectToCss(pose.targetX, pose.targetY, pose.scale, cssW, cssH),
+          );
+        }
+      }
+      if (isSkillsSettled) {
+        skillOverlay?.syncLayoutBatchComplete();
+      }
+    }
 
     currentRenderer.render({
       width: pendingWidth,
@@ -266,12 +548,15 @@ async function init(): Promise<void> {
       cameraX: choreo.shakeX,
       cameraY: choreo.shakeY,
       cameraZ: camera.cameraZ,
-      elapsedTime,
+      elapsedTime: reduceMotion ? 2.6 : elapsedTime,
       shakeNdcX: -choreo.shakeX / Math.max(0.001, camera.visibleHalfW),
       shakeNdcY: -choreo.shakeY / Math.max(0.001, camera.visibleHalfH),
+      skillInstances,
+      skillCount: activeSkillCount,
+      trayInstance: hasActiveTray ? trayInstance : undefined,
     });
 
-    if (!reducedMotionQuery.matches || choreo.isAnimating) {
+    if (!reduceMotion || choreo.isAnimating) {
       rafId = requestAnimationFrame(renderFrame);
     }
   }
@@ -305,6 +590,19 @@ async function init(): Promise<void> {
     resizeObserver.observe(canvas);
   }
 
+  const heroObserver = heroTextEl
+    ? new ResizeObserver(() => {
+        measureHeroBottomRatio();
+        syncStudyingHeader();
+        if (reducedMotionQuery.matches) {
+          requestRenderLoop();
+        }
+      })
+    : null;
+  if (heroObserver && heroTextEl) {
+    heroObserver.observe(heroTextEl);
+  }
+
   let dprMediaQuery: MediaQueryList | null = null;
   const onDprChange = (): void => {
     bindDprWatcher();
@@ -321,18 +619,23 @@ async function init(): Promise<void> {
   bindDprWatcher();
 
   const triggerReplay = (): void => {
+    if (minimalMode) return;
     textReveal?.reset();
+    skillOverlay?.reset();
+    skillHoverValues.fill(0);
+    skillTiltX.fill(0);
+    skillTiltY.fill(0);
+    lastStudyingVisible = false;
+    lastStudyingHeaderKey = '';
     choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, true);
     syncTextOverlay();
+    syncCornerDock();
+    measureHeroBottomRatio();
+    syncStudyingHeader();
     requestRenderLoop();
   };
 
-  const onCanvasClick = (): void => {
-    if (canvas.dataset.clickReplay === 'true') {
-      triggerReplay();
-    }
-  };
-  canvas.addEventListener('click', onCanvasClick);
+  bindCanvasListeners(canvas);
 
   const onWindowKeyDown = (event: KeyboardEvent): void => {
     if (event.key === 'r' || event.key === 'R') {
@@ -351,43 +654,42 @@ async function init(): Promise<void> {
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
 
-  const onContentVisibilityChange = (event: Event): void => {
-    const cvEvent = event as Event & { skipped?: boolean };
-    isSkipped = Boolean(cvEvent.skipped);
-    if (isSkipped) {
-      stopRenderLoop();
-    } else {
-      requestRenderLoop();
-    }
-  };
-  canvas.addEventListener('contentvisibilityautostatechange', onContentVisibilityChange);
-
   const onReducedMotionChange = (): void => {
     if (reducedMotionQuery.matches && choreo.isAnimating) {
       choreo.launch(getChoreoMetrics(), true, false);
       syncTextOverlay();
+      syncCornerDock();
+      syncStudyingHeader();
     }
     requestRenderLoop();
   };
   reducedMotionQuery.addEventListener('change', onReducedMotionChange);
 
-  const onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted) return;
-    tornDown = true;
+  cleanupWebGpuListeners = () => {
     stopRenderLoop();
     resizeObserver.disconnect();
+    heroObserver?.disconnect();
     if (dprMediaQuery) {
       dprMediaQuery.removeEventListener('change', onDprChange);
       dprMediaQuery = null;
     }
-    canvas.removeEventListener('click', onCanvasClick);
+    unbindCanvasListeners(canvas);
     window.removeEventListener('keydown', onWindowKeyDown);
     document.removeEventListener('visibilitychange', onVisibilityChange);
-    canvas.removeEventListener('contentvisibilityautostatechange', onContentVisibilityChange);
     reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
-    window.removeEventListener('pagehide', onPageHide);
+    textReveal?.reset();
     currentRenderer?.dispose();
     currentRenderer = null;
+  };
+
+  const onPageHide = (event: PageTransitionEvent): void => {
+    if (event.persisted) return;
+    tornDown = true;
+    cleanupWebGpuListeners?.();
+    cleanupWebGpuListeners = null;
+    window.removeEventListener('resize', onMinimalResize);
+    window.removeEventListener('pagehide', onPageHide);
+    skillOverlay?.dispose();
   };
   window.addEventListener('pagehide', onPageHide);
 

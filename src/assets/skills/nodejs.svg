@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <mask id="node-hex-mask" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="128" height="128">
+      <rect x="0" y="0" width="128" height="128" fill="#000" />
+      <!-- Outer hexagon -->
+      <path d="M64 14l43 24.8v49.6L64 113.2 21 88.4V38.8L64 14z" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round" />
+      <!-- Cutout JS monogram inside white hexagon -->
+      <g fill="none" stroke="#000" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round">
+        <!-- J -->
+        <path d="M51 47v24.5c0 6.5-4 10-9.8 10-4.2 0-7.4-1.8-9.2-5" />
+        <!-- S -->
+        <path d="M84 52c-2.2-3.5-6-5-10.5-5-5.5 0-9.5 3.2-9.5 7.8 0 4.8 4 6.8 10 8.5 6.2 1.8 10.5 3.8 10.5 9.2 0 5.2-4.5 9-11 9-5.2 0-9.6-2-12-5.8" />
+      </g>
+    </mask>
+  </defs>
+  <rect x="0" y="0" width="128" height="128" fill="#ffffff" mask="url(#node-hex-mask)" />
+</svg>

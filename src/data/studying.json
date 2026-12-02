@@ -1,0 +1,24 @@
+[
+  {
+    "id": "linux",
+    "name": "Linux",
+    "icon": "linux.svg",
+    "glass": {
+      "tint": "#d99114",
+      "density": 0.88
+    },
+    "level": "Studying",
+    "description": ""
+  },
+  {
+    "id": "bash",
+    "name": "Bash",
+    "icon": "bash.svg",
+    "glass": {
+      "tint": "#2f8548",
+      "density": 0.88
+    },
+    "level": "Studying",
+    "description": ""
+  }
+]

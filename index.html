@@ -29,8 +29,101 @@
     <p class="hero-role" data-reveal-line>Software Developer</p>
   </main>
 
+  <div id="skill-hit-layer" class="skill-hit-layer" role="region" aria-label="Технології та навички" hidden></div>
+  <div id="studying-header" class="studying-header" data-visible="false">
+    <span class="studying-label">Studying</span>
+    <span class="studying-dots" aria-hidden="true">
+      <span class="studying-dot"></span>
+      <span class="studying-dot"></span>
+      <span class="studying-dot"></span>
+    </span>
+  </div>
+  <aside id="skill-hovercard" class="skill-hovercard" role="tooltip" hidden>
+    <div class="skill-hovercard-header">
+      <span class="skill-hovercard-dot" aria-hidden="true"></span>
+      <h2 class="skill-hovercard-title"></h2>
+      <span class="skill-hovercard-level"></span>
+    </div>
+    <p class="skill-hovercard-desc"></p>
+  </aside>
+
   <p id="gpu-fallback" class="fallback" role="status" hidden></p>
   <p id="backend-notice" class="backend-notice" role="status" hidden></p>
+  <div id="minimal-page" class="minimal-page" hidden></div>
+
+  <!-- Верхні кути: Status зліва і Contacts справа -->
+  <div id="corner-widgets" class="corner-widgets" data-visible="false">
+    <section class="glass-card status-card" aria-label="Статус">
+      <div class="status-top-row">
+        <span class="glass-card-label">Status</span>
+        <span class="status-badge">
+          <span class="status-ping" aria-hidden="true"></span>
+          <span>Available</span>
+        </span>
+      </div>
+
+      <div class="status-line">
+        <span class="status-text">Looking for opportunities</span>
+        <span class="dot-snake" role="img" aria-label="Активний пошук">
+          <span class="dot-snake-cell dot-tl"></span>
+          <span class="dot-snake-cell dot-tr"></span>
+          <span class="dot-snake-cell dot-bl"></span>
+          <span class="dot-snake-cell dot-br"></span>
+        </span>
+      </div>
+
+      <div class="status-divider" aria-hidden="true"></div>
+
+      <dl class="status-meta">
+        <div class="status-meta-row">
+          <dt>Focus</dt>
+          <dd>Backend · DevOps · Fullstack</dd>
+        </div>
+        <div class="status-meta-row">
+          <dt>Format</dt>
+          <dd>Full-time · Remote</dd>
+        </div>
+      </dl>
+    </section>
+
+    <nav class="glass-card contacts-card" aria-label="Контакти">
+      <span class="glass-card-label">Contacts</span>
+      <!-- Заміни заглушки нижче на реальні посилання -->
+      <ul class="contacts-list">
+        <li>
+          <a class="contact-link" href="https://github.com/LoterVise" target="_blank" rel="noopener noreferrer">
+            <svg class="contact-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 2C6.475 2 2 6.475 2 12a9.99 9.99 0 0 0 6.838 9.488c.5.087.687-.213.687-.475 0-.238-.012-1.025-.012-1.863-2.513.463-3.163-.612-3.363-1.175-.112-.287-.6-1.175-1.025-1.412-.35-.188-.85-.65-.012-.663.787-.012 1.35.725 1.537 1.025.9 1.513 2.338 1.088 2.913.825.087-.65.35-1.087.637-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.087.388-1.987 1.025-2.687-.1-.25-.45-1.275.1-2.65 0 0 .838-.263 2.75 1.025a9.28 9.28 0 0 1 2.5-.338c.85 0 1.7.113 2.5.338 1.912-1.3 2.75-1.025 2.75-1.025.55 1.375.2 2.4.1 2.65.637.7 1.025 1.588 1.025 2.687 0 3.838-2.338 4.688-4.563 4.938.363.312.675.912.675 1.85 0 1.337-.012 2.412-.012 2.75 0 .262.187.575.687.475A10.002 10.002 0 0 0 22 12c0-5.525-4.475-10-10-10z" />
+            </svg>
+            <span>GitHub</span>
+            <span class="contact-arrow" aria-hidden="true">↗</span>
+          </a>
+        </li>
+        <li>
+          <a class="contact-link" href="https://www.linkedin.com/in/andrii-perehinets-33b533453/" target="_blank"
+            rel="noopener noreferrer">
+            <svg class="contact-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+            </svg>
+            <span>LinkedIn</span>
+            <span class="contact-arrow" aria-hidden="true">↗</span>
+          </a>
+        </li>
+        <li>
+          <a class="contact-link" href="https://t.me/Lotervise" target="_blank" rel="noopener noreferrer">
+            <svg class="contact-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z" />
+            </svg>
+            <span>Telegram</span>
+            <span class="contact-arrow" aria-hidden="true">↗</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

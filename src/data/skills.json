@@ -1,0 +1,79 @@
+[
+    {
+        "id": "go",
+        "name": "Go",
+        "icon": "go.svg",
+        "glass": {
+            "tint": "clear",
+            "density": 0.14
+        },
+        "level": "Core language",
+        "description": "Primary programming language. Built concurrent backend services with HTTP routing, goroutines, worker pools, graceful shutdown, and structured error handling."
+    },
+    {
+        "id": "docker",
+        "name": "Docker",
+        "icon": "docker.svg",
+        "glass": {
+            "tint": "#1d74e8",
+            "density": 0.90
+        },
+        "level": "Production experience",
+        "description": "Containerized multi-service backends and dev environments using Dockerfiles, Docker Compose, custom networks, volumes, and healthchecks."
+    },
+    {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "icon": "postgresql.svg",
+        "glass": {
+            "tint": "#336791",
+            "density": 0.92
+        },
+        "level": "Relational DB",
+        "description": "Designed relational schemas, handled migrations and transactions, and wrote complex SQL queries ensuring data integrity."
+    },
+    {
+        "id": "git",
+        "name": "Git",
+        "icon": "git.svg",
+        "glass": {
+            "tint": "clear",
+            "density": 0.14
+        },
+        "level": "Version control",
+        "description": "Managed solo and team repositories with PR workflows, code reviews, rebasing, SSH authentication, and branch protection rulesets."
+    },
+    {
+        "id": "nodejs",
+        "name": "Node.js",
+        "icon": "nodejs.svg",
+        "glass": {
+            "tint": "#3c873a",
+            "density": 0.88
+        },
+        "level": "Runtime & APIs",
+        "description": "Developed backend APIs in a team of 8 people, where I served as team lead  using Express, Prisma, Zod, and JWT. Mostly generated code with AI agents, focusing on architecture, integration, and reviews."
+    },
+    {
+        "id": "java",
+        "name": "Java",
+        "icon": "java.svg",
+        "glass": {
+            "tint": "clear",
+            "density": 0.14
+        },
+        "level": "OOP & Backend",
+        "description": "Worked on Spring Boot backends (JPA, OAuth2, Redis) and desktop apps. Mostly relied primarily on AI agents for coding, focusing on architecture, API integration, and testing."
+    },
+    {
+        "id": "python",
+        "name": "Python",
+        "icon": "python.svg",
+        "glass": {
+            "tint": "#e67312",
+            "density": 0.85
+        },
+        "level": "Backend & Data Science",
+        "description": "Built Flask web apps, utility scripts, and data workflows with Pandas. Delegated most coding to AI agents."
+    }
+]

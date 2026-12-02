@@ -76,55 +76,19 @@ LiquidVolumeTrace evalInternalLiquidVolume(
     return LiquidVolumeTrace(vec3(0.0), 0.0);
   }
 
-  float slabDepth = clamp((startPos.z + 0.076) / max(-refrDir.z, 0.32), 0.03, 0.18);
-  float strataU[3] = float[3](0.20, 0.52, 0.85);
+  CausticSample s = evalCausticRibbons(startPos + refrDir * 0.045, time);
+  vec3 ambientGlow = vec3(0.42, 0.085, 0.004) * s.ambientSwirl;
+  vec3 secondaryGlow = vec3(1.45, 0.32, 0.012) * s.secondaryRibbon;
+  vec3 primaryGlow = vec3(2.45, 0.98, 0.14) * s.primaryRibbon
+                   + pow(max(s.primaryRibbon, 1e-5), 2.4) * vec3(1.85, 0.95, 0.22);
 
-  vec3 lightDir = normalize(vec3(-0.36, 0.78, 0.60));
-  vec3 halfV = normalize(lightDir - refrDir);
-
-  vec3 accum = vec3(0.0);
-  float trans = 1.0;
-
-  for (int i = 0; i < 3; i++) {
-    float uDepth = strataU[i];
-    float dist = uDepth * slabDepth;
-    vec3 p = startPos + refrDir * dist;
-
-    CausticSample s = evalCausticRibbons(p, time);
-    float eps = 0.025;
-    float hx = evalCausticRibbons(p + vec3(eps, 0.0, 0.0), time).fieldVal;
-    float hy = evalCausticRibbons(p + vec3(0.0, eps, 0.0), time).fieldVal;
-    float hz = evalCausticRibbons(p + vec3(0.0, 0.0, eps), time).fieldVal;
-    vec3 Nf = normalize(vec3(s.fieldVal - hx, s.fieldVal - hy, s.fieldVal - hz) + vec3(0.0, 0.0, 0.60 * eps));
-
-    float wrapDiff = clamp((dot(Nf, lightDir) + 0.55) / 1.55, 0.0, 1.0);
-    float internalSpec = pow(clamp(dot(Nf, halfV), 1e-5, 1.0), 14.0) * 0.36;
-
-    vec3 ambientGlow = vec3(0.42, 0.085, 0.004) * s.ambientSwirl * (0.72 + 0.45 * wrapDiff);
-    vec3 secondaryGlow = vec3(1.55, 0.34, 0.012) * s.secondaryRibbon * (0.75 + 0.45 * wrapDiff);
-    vec3 primaryCore = pow(max(s.primaryRibbon, 1e-5), 2.6) * vec3(2.20, 1.15, 0.28);
-    vec3 primaryGlow = vec3(2.65, 1.05, 0.14) * s.primaryRibbon * (0.78 + 0.48 * wrapDiff)
-                     + primaryCore * (0.65 + 0.45 * wrapDiff + internalSpec * 1.40);
-    vec3 specSheen = vec3(2.20, 1.15, 0.28) * internalSpec * max(s.primaryRibbon, s.secondaryRibbon * 0.55);
-
-    vec3 stratumRadiance = (ambientGlow + secondaryGlow + primaryGlow + specSheen) * accentBoost;
-
-    vec3 carrierTrans = exp(-SIGMA_CARRIER * (dist * 0.45));
-    float lw = (uDepth - 0.52) / 0.55;
-    float layerWeight = exp(-(lw * lw));
-    float layerAlpha = clamp(
-      (s.ambientSwirl * 0.10 + s.secondaryRibbon * 0.12 + s.primaryRibbon * 0.16) * cavityMask * layerWeight,
-      0.0,
-      0.22
-    );
-    float opticalEmit = 0.36 * cavityMask * layerWeight;
-
-    accum += trans * opticalEmit * stratumRadiance * carrierTrans;
-    trans *= (1.0 - layerAlpha);
-  }
-
-  float fluidAlpha = clamp(1.0 - trans, 0.0, 0.28);
-  return LiquidVolumeTrace(accum, fluidAlpha);
+  vec3 radiance = (ambientGlow + secondaryGlow + primaryGlow) * accentBoost * (0.48 * cavityMask);
+  float fluidAlpha = clamp(
+    (s.ambientSwirl * 0.16 + s.secondaryRibbon * 0.18 + s.primaryRibbon * 0.24) * cavityMask,
+    0.0,
+    0.32
+  );
+  return LiquidVolumeTrace(radiance, fluidAlpha);
 }
 
 vec3 sampleRefractedBackdrop(vec2 screenNdc, float aspect, vec3 V, vec3 N, vec3 localPos, float refractAmp, vec2 fluidPerturb) {
@@ -174,15 +138,7 @@ void main() {
 
   LiquidVolumeTrace liquid = evalInternalLiquidVolume(vLocalPos, refrDir, uCameraPos.w, frontFacing, accentBoost);
 
-  vec2 res = max(uMotion.xy, vec2(1.0));
-  float aspect = res.x / res.y;
-  // WebGL2 gl_FragCoord.y is bottom-up, matching bg.frag vUv
-  vec2 fragUv = gl_FragCoord.xy / res;
-  vec2 screenNdc = (fragUv * 2.0 - 1.0) - uMotion.zw;
-  float bevelAmp = mix(mix(0.14, 0.42, frontBevelMask), 0.08, sideWallMask);
-  vec3 bevelRefrBg = sampleRefractedBackdrop(screenNdc, aspect, V, N, vLocalPos, bevelAmp, vec2(0.0));
-  vec3 bevelCarrierTrans = exp(-SIGMA_CARRIER * 0.24);
-  vec3 bevelRefracted = bevelRefrBg * bevelCarrierTrans * accentBoost;
+  vec3 bevelRefracted = vec3(0.032, 0.014, 0.005) * accentBoost;
 
   float sideSpecScale = mix(1.0, 0.06, sideWallMask);
   float fresnel = (0.04 + 0.96 * pow(max(1.0 - nDotV, 1e-5), 4.4)) * mix(1.0, 0.12, sideWallMask);

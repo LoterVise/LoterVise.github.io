@@ -11,6 +11,17 @@ import {
 import { VERTEX_STRIDE_BYTES, type LogoGeometryData, type MeshBuffers } from './geometry/ltsLogo.ts';
 import postShaderCode from './postprocess.wgsl?raw';
 import logoShaderCode from './shader.wgsl?raw';
+import skillShaderCode from './skillShader.wgsl?raw';
+import type { SkillIconAtlas } from './ui/skillAtlas.ts';
+
+export const SKILL_INSTANCE_FLOATS = 40;
+export const SKILL_INSTANCE_BYTES = SKILL_INSTANCE_FLOATS * 4;
+
+export interface SkillRenderResources {
+  tileGeo: MeshBuffers;
+  trayGeo?: MeshBuffers;
+  atlas: SkillIconAtlas;
+}
 
 export interface SceneFrameState {
   width: number;
@@ -23,6 +34,9 @@ export interface SceneFrameState {
   elapsedTime: number;
   shakeNdcX: number;
   shakeNdcY: number;
+  skillInstances?: Float32Array;
+  skillCount?: number;
+  trayInstance?: Float32Array;
 }
 
 export interface LogoRenderer {
@@ -96,6 +110,7 @@ export async function createWebGPURenderer(
   canvas: HTMLCanvasElement,
   logoGeo: LogoGeometryData,
   onDeviceLost?: (reason: string) => void,
+  skillResources?: SkillRenderResources,
 ): Promise<WebGPUInitResult> {
   if (!navigator.gpu) {
     return {
@@ -130,25 +145,15 @@ export async function createWebGPURenderer(
   };
   device.addEventListener('uncapturederror', onUncapturedError);
 
-  const context = canvas.getContext('webgpu');
-  if (!context) {
-    device.removeEventListener('uncapturederror', onUncapturedError);
-    device.destroy();
-    return {
-      renderer: null,
-      reason: 'Не вдалося отримати WebGPU-контекст для canvas.',
-    };
-  }
-
+  let context: GPUCanvasContext | null = null;
   const format = navigator.gpu.getPreferredCanvasFormat();
   const isSrgbSwapchain = format.endsWith('-srgb') ? 1.0 : 0.0;
-  context.configure({
-    device,
-    format,
-    alphaMode: 'opaque',
-  });
 
   const glassMesh = createGpuMesh(device, logoGeo.glass);
+  const hasSkills = Boolean(skillResources && skillResources.atlas.layerCount > 0);
+  const tileMesh = skillResources && hasSkills ? createGpuMesh(device, skillResources.tileGeo) : null;
+  const hasTray = Boolean(hasSkills && skillResources?.trayGeo);
+  const trayMesh = hasTray ? createGpuMesh(device, skillResources!.trayGeo!) : null;
 
   // 16-byte aligned BgUniforms: resolution(2) + shakeNdc(2) = 4 floats
   const bgUniformData = new Float32Array(4);
@@ -163,6 +168,61 @@ export async function createWebGPURenderer(
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
+  const skillSceneUniformData = new Float32Array(8);
+  const skillSceneUniformBuffer = hasSkills
+    ? device.createBuffer({
+        size: skillSceneUniformData.byteLength,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      })
+    : null;
+  const skillInstanceCapacity = hasSkills ? skillResources!.atlas.layerCount : 0;
+  const skillInstanceBuffer = hasSkills
+    ? device.createBuffer({
+        size: skillInstanceCapacity * SKILL_INSTANCE_BYTES,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      })
+    : null;
+  const trayInstanceBuffer = hasTray
+    ? device.createBuffer({
+        size: SKILL_INSTANCE_BYTES,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      })
+    : null;
+
+  let skillIconsTex: GPUTexture | null = null;
+  let skillIconsView: GPUTextureView | null = null;
+  if (hasSkills && skillResources) {
+    const { atlas } = skillResources;
+    skillIconsTex = device.createTexture({
+      size: [atlas.size, atlas.size, atlas.layerCount],
+      mipLevelCount: atlas.mipLevels,
+      dimension: '2d',
+      format: 'rgba8unorm-srgb',
+      usage:
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_DST |
+        GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    for (let layerIdx = 0; layerIdx < atlas.layerCount; layerIdx++) {
+      const mips = atlas.layers[layerIdx];
+      for (let mip = 0; mip < atlas.mipLevels; mip++) {
+        const mipCanvas = mips[mip];
+        device.queue.copyExternalImageToTexture(
+          { source: mipCanvas },
+          { texture: skillIconsTex, mipLevel: mip, origin: [0, 0, layerIdx] },
+          [mipCanvas.width, mipCanvas.height],
+        );
+      }
+    }
+    skillIconsView = skillIconsTex.createView({
+      dimension: '2d-array',
+      baseMipLevel: 0,
+      mipLevelCount: atlas.mipLevels,
+      baseArrayLayer: 0,
+      arrayLayerCount: atlas.layerCount,
+    });
+  }
+
   const postUniformData = new Float32Array(4);
   const createPostUniformBuffer = () =>
     device.createBuffer({
@@ -174,6 +234,25 @@ export async function createWebGPURenderer(
   const downsampleUniformBuffers = Array.from({ length: BLOOM_LEVELS - 1 }, createPostUniformBuffer);
   const upsampleUniformBuffers = Array.from({ length: BLOOM_LEVELS - 1 }, createPostUniformBuffer);
   const compositeUniformBuffer = createPostUniformBuffer();
+
+  function destroyStaticResources() {
+    glassMesh.vertexBuffer.destroy();
+    glassMesh.indexBuffer.destroy();
+    tileMesh?.vertexBuffer.destroy();
+    tileMesh?.indexBuffer.destroy();
+    trayMesh?.vertexBuffer.destroy();
+    trayMesh?.indexBuffer.destroy();
+    bgUniformBuffer.destroy();
+    logoUniformBuffer.destroy();
+    skillSceneUniformBuffer?.destroy();
+    skillInstanceBuffer?.destroy();
+    trayInstanceBuffer?.destroy();
+    skillIconsTex?.destroy();
+    prefilterUniformBuffer.destroy();
+    for (const buf of downsampleUniformBuffers) buf.destroy();
+    for (const buf of upsampleUniformBuffers) buf.destroy();
+    compositeUniformBuffer.destroy();
+  }
 
   const linearSampler = device.createSampler({
     magFilter: 'linear',
@@ -187,6 +266,8 @@ export async function createWebGPURenderer(
   let bgBlitPipeline: GPURenderPipeline;
   let glassBackPipeline: GPURenderPipeline;
   let glassFrontPipeline: GPURenderPipeline;
+  let skillBackPipeline: GPURenderPipeline | null = null;
+  let skillFrontPipeline: GPURenderPipeline | null = null;
   let bloomPrefilterPipeline: GPURenderPipeline;
   let bloomDownsamplePipeline: GPURenderPipeline;
   let bloomUpsamplePipeline: GPURenderPipeline;
@@ -194,6 +275,7 @@ export async function createWebGPURenderer(
 
   let bgBindGroup: GPUBindGroup;
   let logoBindGroupLayout: GPUBindGroupLayout;
+  let skillBindGroupLayout: GPUBindGroupLayout | null = null;
   let blitBindGroupLayout: GPUBindGroupLayout;
   let bloomBindGroupLayout: GPUBindGroupLayout;
   let compositeBindGroupLayout: GPUBindGroupLayout;
@@ -202,10 +284,12 @@ export async function createWebGPURenderer(
     const bgModule = device.createShaderModule({ code: bgShaderCode });
     const logoModule = device.createShaderModule({ code: logoShaderCode });
     const postModule = device.createShaderModule({ code: postShaderCode });
+    const skillModule = hasSkills ? device.createShaderModule({ code: skillShaderCode }) : null;
     await Promise.all([
       assertShaderCompiled('bgShader', bgModule),
       assertShaderCompiled('logoShader', logoModule),
       assertShaderCompiled('postprocess', postModule),
+      ...(skillModule ? [assertShaderCompiled('skillShader', skillModule)] : []),
     ]);
 
     const bgBindGroupLayout = device.createBindGroupLayout({
@@ -394,6 +478,104 @@ export async function createWebGPURenderer(
       },
     });
 
+    if (hasSkills && skillModule) {
+      skillBindGroupLayout = device.createBindGroupLayout({
+        entries: [
+          {
+            binding: 0,
+            visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+            buffer: { type: 'uniform' },
+          },
+          { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+          {
+            binding: 2,
+            visibility: GPUShaderStage.FRAGMENT,
+            texture: { sampleType: 'float', viewDimension: '2d' },
+          },
+          {
+            binding: 3,
+            visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+            buffer: { type: 'read-only-storage' },
+          },
+          { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+          {
+            binding: 5,
+            visibility: GPUShaderStage.FRAGMENT,
+            texture: { sampleType: 'float', viewDimension: '2d-array' },
+          },
+        ],
+      });
+      const skillPipelineLayout = device.createPipelineLayout({
+        bindGroupLayouts: [skillBindGroupLayout],
+      });
+
+      skillBackPipeline = await device.createRenderPipelineAsync({
+        layout: skillPipelineLayout,
+        vertex: {
+          module: skillModule,
+          entryPoint: 'vs_skill',
+          buffers: [vertexBufferLayout],
+        },
+        fragment: {
+          module: skillModule,
+          entryPoint: 'fs_skill_back',
+          targets: [{ format: HDR_FORMAT }],
+        },
+        primitive: {
+          topology: 'triangle-list',
+          cullMode: 'front',
+          frontFace: 'ccw',
+        },
+        multisample: { count: SAMPLE_COUNT },
+        depthStencil: {
+          format: 'depth24plus',
+          depthWriteEnabled: true,
+          depthCompare: 'less',
+        },
+      });
+
+      skillFrontPipeline = await device.createRenderPipelineAsync({
+        layout: skillPipelineLayout,
+        vertex: {
+          module: skillModule,
+          entryPoint: 'vs_skill',
+          buffers: [vertexBufferLayout],
+        },
+        fragment: {
+          module: skillModule,
+          entryPoint: 'fs_skill_front',
+          targets: [
+            {
+              format: HDR_FORMAT,
+              blend: {
+                color: {
+                  srcFactor: 'one',
+                  dstFactor: 'one-minus-src-alpha',
+                  operation: 'add',
+                },
+                alpha: {
+                  srcFactor: 'one',
+                  dstFactor: 'one-minus-src-alpha',
+                  operation: 'add',
+                },
+              },
+            },
+          ],
+        },
+        primitive: {
+          topology: 'triangle-list',
+          cullMode: 'back',
+          frontFace: 'ccw',
+        },
+        multisample: { count: SAMPLE_COUNT },
+        depthStencil: {
+          format: 'depth24plus',
+          depthWriteEnabled: true,
+          depthCompare: 'less-equal',
+        },
+      });
+    }
+
     bloomPrefilterPipeline = await device.createRenderPipelineAsync({
       layout: bloomPipelineLayout,
       vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
@@ -446,17 +628,20 @@ export async function createWebGPURenderer(
       layout: bgBindGroupLayout,
       entries: [{ binding: 0, resource: { buffer: bgUniformBuffer } }],
     });
+
+    context = canvas.getContext('webgpu');
+    if (!context) {
+      throw new Error('Не вдалося отримати WebGPU-контекст для canvas.');
+    }
+    context.configure({
+      device,
+      format,
+      alphaMode: 'opaque',
+    });
   } catch (err) {
     console.error('[WebGPU] Pipeline initialization failed:', err);
-    glassMesh.vertexBuffer.destroy();
-    glassMesh.indexBuffer.destroy();
-    bgUniformBuffer.destroy();
-    logoUniformBuffer.destroy();
-    prefilterUniformBuffer.destroy();
-    for (const buf of downsampleUniformBuffers) buf.destroy();
-    for (const buf of upsampleUniformBuffers) buf.destroy();
-    compositeUniformBuffer.destroy();
-    context.unconfigure();
+    destroyStaticResources();
+    context?.unconfigure();
     device.removeEventListener('uncapturederror', onUncapturedError);
     device.destroy();
     return {
@@ -483,6 +668,8 @@ export async function createWebGPURenderer(
   let bloomMipViews: GPUTextureView[] = [];
   let bgBlitBindGroup: GPUBindGroup | null = null;
   let logoBindGroup: GPUBindGroup | null = null;
+  let skillBindGroup: GPUBindGroup | null = null;
+  let trayBindGroup: GPUBindGroup | null = null;
   let prefilterBindGroup: GPUBindGroup | null = null;
   let downsampleBindGroups: GPUBindGroup[] = [];
   let upsampleBindGroups: GPUBindGroup[] = [];
@@ -508,6 +695,8 @@ export async function createWebGPURenderer(
     bloomMipViews = [];
     bgBlitBindGroup = null;
     logoBindGroup = null;
+    skillBindGroup = null;
+    trayBindGroup = null;
     prefilterBindGroup = null;
     downsampleBindGroups = [];
     upsampleBindGroups = [];
@@ -582,6 +771,34 @@ export async function createWebGPURenderer(
         { binding: 2, resource: bgSceneView },
       ],
     });
+
+    if (
+      hasSkills &&
+      skillBindGroupLayout &&
+      skillSceneUniformBuffer &&
+      skillIconsView &&
+      bgSceneView
+    ) {
+      const currentBgView = bgSceneView;
+      const makeSkillBindGroup = (instanceBuffer: GPUBuffer) =>
+        device.createBindGroup({
+          layout: skillBindGroupLayout,
+          entries: [
+            { binding: 0, resource: { buffer: skillSceneUniformBuffer } },
+            { binding: 1, resource: linearSampler },
+            { binding: 2, resource: currentBgView },
+            { binding: 3, resource: { buffer: instanceBuffer } },
+            { binding: 4, resource: linearSampler },
+            { binding: 5, resource: skillIconsView },
+          ],
+        });
+      if (skillInstanceBuffer) {
+        skillBindGroup = makeSkillBindGroup(skillInstanceBuffer);
+      }
+      if (hasTray && trayInstanceBuffer) {
+        trayBindGroup = makeSkillBindGroup(trayInstanceBuffer);
+      }
+    }
 
     const mipDims: Array<{ w: number; h: number }> = [];
     for (let i = 0; i < BLOOM_LEVELS; i++) {
@@ -669,14 +886,7 @@ export async function createWebGPURenderer(
     if (disposed) return;
     disposed = true;
     destroyTargets();
-    glassMesh.vertexBuffer.destroy();
-    glassMesh.indexBuffer.destroy();
-    bgUniformBuffer.destroy();
-    logoUniformBuffer.destroy();
-    prefilterUniformBuffer.destroy();
-    for (const buf of downsampleUniformBuffers) buf.destroy();
-    for (const buf of upsampleUniformBuffers) buf.destroy();
-    compositeUniformBuffer.destroy();
+    destroyStaticResources();
     context!.unconfigure();
     device.removeEventListener('uncapturederror', onUncapturedError);
     device.destroy();
@@ -727,6 +937,61 @@ export async function createWebGPURenderer(
         logoUniformData[38] = frame.shakeNdcX;
         logoUniformData[39] = frame.shakeNdcY;
         device.queue.writeBuffer(logoUniformBuffer, 0, logoUniformData);
+
+        const activeSkillCount =
+          hasSkills &&
+          tileMesh &&
+          skillSceneUniformBuffer &&
+          skillInstanceBuffer &&
+          skillBackPipeline &&
+          skillFrontPipeline &&
+          skillBindGroup &&
+          frame.skillInstances &&
+          frame.skillCount &&
+          frame.skillCount > 0
+            ? Math.min(frame.skillCount, skillInstanceCapacity)
+            : 0;
+        const activeTray = Boolean(
+          hasTray &&
+          trayMesh &&
+          skillSceneUniformBuffer &&
+          trayInstanceBuffer &&
+          skillBackPipeline &&
+          skillFrontPipeline &&
+          trayBindGroup &&
+          frame.trayInstance &&
+          frame.trayInstance.length >= SKILL_INSTANCE_FLOATS,
+        );
+
+        if (activeSkillCount > 0 || activeTray) {
+          skillSceneUniformData[0] = frame.cameraX;
+          skillSceneUniformData[1] = frame.cameraY;
+          skillSceneUniformData[2] = frame.cameraZ;
+          skillSceneUniformData[3] = frame.elapsedTime;
+          skillSceneUniformData[4] = canvas.width;
+          skillSceneUniformData[5] = canvas.height;
+          skillSceneUniformData[6] = frame.shakeNdcX;
+          skillSceneUniformData[7] = frame.shakeNdcY;
+          device.queue.writeBuffer(skillSceneUniformBuffer!, 0, skillSceneUniformData);
+        }
+        if (activeSkillCount > 0) {
+          device.queue.writeBuffer(
+            skillInstanceBuffer!,
+            0,
+            frame.skillInstances as Float32Array<ArrayBuffer>,
+            0,
+            activeSkillCount * SKILL_INSTANCE_FLOATS,
+          );
+        }
+        if (activeTray) {
+          device.queue.writeBuffer(
+            trayInstanceBuffer!,
+            0,
+            frame.trayInstance as Float32Array<ArrayBuffer>,
+            0,
+            SKILL_INSTANCE_FLOATS,
+          );
+        }
 
         const encoder = device.createCommandEncoder();
 
@@ -779,6 +1044,34 @@ export async function createWebGPURenderer(
         scenePass.setPipeline(glassFrontPipeline);
         scenePass.setBindGroup(0, logoBindGroup!);
         scenePass.drawIndexed(glassMesh.indexCount);
+
+        if (skillBackPipeline && skillFrontPipeline && (activeTray || activeSkillCount > 0)) {
+          const backPipe = skillBackPipeline;
+          const frontPipe = skillFrontPipeline;
+          const drawSkillBatch = (
+            mesh: { vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; indexCount: number },
+            bindGroup: GPUBindGroup,
+            instanceCount: number,
+          ) => {
+            scenePass.setVertexBuffer(0, mesh.vertexBuffer);
+            scenePass.setIndexBuffer(mesh.indexBuffer, 'uint32');
+
+            scenePass.setPipeline(backPipe);
+            scenePass.setBindGroup(0, bindGroup);
+            scenePass.drawIndexed(mesh.indexCount, instanceCount);
+
+            scenePass.setPipeline(frontPipe);
+            scenePass.setBindGroup(0, bindGroup);
+            scenePass.drawIndexed(mesh.indexCount, instanceCount);
+          };
+
+          if (activeTray && trayMesh && trayBindGroup) {
+            drawSkillBatch(trayMesh, trayBindGroup, 1);
+          }
+          if (activeSkillCount > 0 && tileMesh && skillBindGroup) {
+            drawSkillBatch(tileMesh, skillBindGroup, activeSkillCount);
+          }
+        }
         scenePass.end();
 
         // Pass 2a: Bloom Prefilter

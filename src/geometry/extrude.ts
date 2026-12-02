@@ -348,6 +348,55 @@ export class MeshBuilder {
   }
 }
 
+export interface BevelProfileOptions {
+  bevelSteps?: number;
+  zBackCap?: number;
+  zSideBot?: number;
+  zSideTop?: number;
+  zFrontCap?: number;
+  rBack?: number;
+  rFront?: number;
+}
+
+export function buildRoundedBevelProfile(opts: BevelProfileOptions = {}): ProfileRing[] {
+  const rings: ProfileRing[] = [];
+  const bevelSteps = opts.bevelSteps ?? 10;
+  const zBackCap = opts.zBackCap ?? -0.076;
+  const zSideBot = opts.zSideBot ?? -0.048;
+  const zSideTop = opts.zSideTop ?? 0.012;
+  const zFrontCap = opts.zFrontCap ?? 0.044;
+  const backHeight = zSideBot - zBackCap;
+  const frontHeight = zFrontCap - zSideTop;
+  const rBack = opts.rBack ?? 0.028;
+  const rFront = opts.rFront ?? 0.036;
+
+  // Back rounded superellipse fillet: back cap (theta = pi/2) -> back side wall (theta = 0)
+  for (let s = bevelSteps; s >= 0; s--) {
+    const theta = (s / bevelSteps) * (Math.PI * 0.5);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    rings.push({
+      inset: rBack * (1.0 - cosT),
+      z: zSideBot - backHeight * sinT,
+      partKind: 0.25 + 1.75 * sinT,
+    });
+  }
+
+  // Front rounded superellipse fillet: front side wall (theta = 0) -> front cap (theta = pi/2)
+  for (let s = 0; s <= bevelSteps; s++) {
+    const theta = (s / bevelSteps) * (Math.PI * 0.5);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    rings.push({
+      inset: rFront * (1.0 - cosT),
+      z: zSideTop + frontHeight * sinT,
+      partKind: 0.25 + 1.75 * sinT,
+    });
+  }
+
+  return rings;
+}
+
 export function appendExtrudedRings(
   builder: MeshBuilder,
   baseContour: Vec2[],

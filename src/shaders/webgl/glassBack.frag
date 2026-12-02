@@ -39,27 +39,15 @@ void main() {
   float backSideWallMask = 1.0 - smoothstep(0.24, 0.72, abs(N_in.z));
   float isWallOrBevel = 1.0 - smoothstep(0.95, 1.85, vPartKind);
 
-  vec3 domeN = normalize(N_in + vec3(vLocalPos.x * 0.12, vLocalPos.y * 0.24, 0.0));
-  float refractAmp = mix(mix(0.14, 0.34, isWallOrBevel), 0.08, backSideWallMask);
-
-  float c0 = evalCausticRibbons(vLocalPos, uCameraPos.w).fieldVal;
-  float cx = evalCausticRibbons(vLocalPos + vec3(0.035, 0.0, 0.0), uCameraPos.w).fieldVal;
-  float cy = evalCausticRibbons(vLocalPos + vec3(0.0, 0.035, 0.0), uCameraPos.w).fieldVal;
-  vec2 fluidGrad = clamp(vec2(cx - c0, cy - c0) / 0.035, vec2(-2.0), vec2(2.0));
-  vec2 fluidPerturb = fluidGrad * (0.014 * (1.0 - backSideWallMask));
-  vec3 refractedBg = sampleRefractedBackdrop(screenNdc, aspect, V, domeN, vLocalPos, refractAmp, fluidPerturb);
-
   bool isAccentTab = vMaterialId < 1.5;
   float accentBoost = isAccentTab ? 1.14 : 1.0;
 
-  vec3 carrierTrans = exp(-SIGMA_CARRIER * 0.28);
-  vec3 interiorBack = refractedBg * carrierTrans * accentBoost + vec3(0.012, 0.0020, 0.0002) * accentBoost;
+  vec3 interiorBack = vec3(0.018, 0.004, 0.0005) * accentBoost;
 
-  float internalRim = pow(max(1.0 - nDotV, 1e-5), 2.8) * isWallOrBevel * mix(1.0, 0.06, backSideWallMask);
-  vec3 backBevel = refractedBg * carrierTrans * mix(0.68, 0.28, backSideWallMask)
-                 + vec3(0.025, 0.005, 0.0005) * accentBoost
-                 + vec3(0.68, 0.18, 0.010) * internalRim * accentBoost
-                 + vec3(1.25, 0.55, 0.10) * pow(max(internalRim, 1e-5), 2.4) * 0.45;
+  float internalRim = pow(max(1.0 - nDotV, 1e-5), 2.6) * isWallOrBevel * mix(1.0, 0.08, backSideWallMask);
+  vec3 backBevel = vec3(0.028, 0.006, 0.0008) * accentBoost
+                 + vec3(0.70, 0.19, 0.012) * internalRim * accentBoost
+                 + vec3(1.25, 0.55, 0.10) * pow(max(internalRim, 1e-5), 2.2) * 0.45;
 
   vec3 hdrColor = clamp(mix(interiorBack, backBevel, max(isWallOrBevel * 0.55, backSideWallMask * 0.85)), vec3(0.0), vec3(48.0));
   if (uHdrPass > 0.5) {

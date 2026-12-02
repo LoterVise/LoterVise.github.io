@@ -4,6 +4,8 @@ import {
   mat4Multiply,
   mat4Perspective,
   mat4RotationX,
+  mat4RotationY,
+  mat4RotationZ,
   mat4Scale,
   mat4Translation,
   type Mat4,
@@ -25,6 +27,10 @@ export class CameraController {
   private readonly rotXMat: Mat4 = createMat4();
   private readonly scaleMat: Mat4 = createMat4();
   private readonly rotScaleMat: Mat4 = createMat4();
+  private readonly tileRotYMat: Mat4 = createMat4();
+  private readonly tileRotZMat: Mat4 = createMat4();
+  private readonly tileWorkAMat: Mat4 = createMat4();
+  private readonly tileWorkBMat: Mat4 = createMat4();
 
   private readonly logoHalfW: number;
   private readonly logoHalfH: number;
@@ -75,5 +81,58 @@ export class CameraController {
     const bottomWorldY = modelY - this.logoHalfH * modelScale;
     const ndcY = bottomWorldY / Math.max(0.001, this.visibleHalfH);
     return Math.max(12, Math.min(75, (0.5 - 0.5 * ndcY) * 100));
+  }
+
+  /**
+   * Computes a skill tile's model and MVP matrices in-place without allocations.
+   * Requires `updateMatrices` to have been called for the current frame.
+   */
+  writeTileMatrices(
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    rotX: number,
+    rotY: number,
+    rotZ: number,
+    outBuffer: Float32Array,
+    mvpOffset: number,
+    modelOffset: number,
+  ): void {
+    mat4Scale(scale, scale, scale, this.scaleMat);
+    mat4RotationX(rotX, this.rotXMat);
+    mat4RotationY(rotY, this.tileRotYMat);
+    mat4RotationZ(rotZ, this.tileRotZMat);
+
+    mat4Multiply(this.rotXMat, this.scaleMat, this.tileWorkAMat);
+    mat4Multiply(this.tileRotYMat, this.tileWorkAMat, this.tileWorkBMat);
+    mat4Multiply(this.tileRotZMat, this.tileWorkBMat, this.tileWorkAMat);
+
+    mat4Translation(x, y, z, this.transMat);
+    mat4Multiply(this.transMat, this.tileWorkAMat, this.tileWorkBMat);
+    outBuffer.set(this.tileWorkBMat, modelOffset);
+
+    mat4Multiply(this.vpMat, this.tileWorkBMat, this.tileWorkAMat);
+    outBuffer.set(this.tileWorkAMat, mvpOffset);
+  }
+
+  /** Projects a square tile at z = 0 into viewport CSS pixels for interactive hit targets. */
+  projectWorldRectToCss(
+    worldX: number,
+    worldY: number,
+    worldSize: number,
+    cssWidth: number,
+    cssHeight: number,
+  ): { left: number; top: number; size: number } {
+    const ndcX = worldX / Math.max(0.001, this.visibleHalfW);
+    const ndcY = worldY / Math.max(0.001, this.visibleHalfH);
+    const size = (worldSize / Math.max(0.001, this.visibleHalfH)) * 0.5 * cssHeight;
+    const cx = (0.5 + 0.5 * ndcX) * cssWidth;
+    const cy = (0.5 - 0.5 * ndcY) * cssHeight;
+    return {
+      left: cx - size * 0.5,
+      top: cy - size * 0.5,
+      size,
+    };
   }
 }
