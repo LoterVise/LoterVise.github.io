@@ -5,6 +5,7 @@ import { CameraController } from './camera/camera.ts';
 import { MAX_DPR } from './config/renderConfig.ts';
 import { buildLogoGeometry } from './geometry/ltsLogo.ts';
 import { createWebGPURenderer, type LogoRenderer } from './renderer.ts';
+import { TextRevealController } from './ui/textReveal.ts';
 import { createWebGL2Renderer } from './webglFallback.ts';
 
 function showFallbackError(message: string): void {
@@ -175,6 +176,9 @@ async function init(): Promise<void> {
   }
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const heroTextEl = document.querySelector<HTMLElement>('#hero-text');
+  const textReveal = heroTextEl ? new TextRevealController(heroTextEl) : null;
+
   const getChoreoMetrics = () => ({
     visibleHalfW: camera.visibleHalfW,
     visibleHalfH: camera.visibleHalfH,
@@ -182,7 +186,19 @@ async function init(): Promise<void> {
     aspect: camera.aspect,
   });
 
+  function syncTextOverlay(): void {
+    if (!textReveal) return;
+    const target = choreo.computeLiftTarget(getChoreoMetrics());
+    textReveal.setTopPercent(camera.getLogoBottomViewportPercent(target.y, target.scale));
+    textReveal.update(
+      choreo.phase === 'textReveal',
+      choreo.textRevealTime,
+      choreo.phase === 'settled',
+    );
+  }
+
   choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, false);
+  syncTextOverlay();
 
   function applyPendingResize(nextW: number, nextH: number): void {
     const w = Math.max(0, Math.floor(nextW));
@@ -204,6 +220,7 @@ async function init(): Promise<void> {
     }
 
     camera.updateMetrics(w, h);
+    syncTextOverlay();
     currentRenderer?.resize(w, h);
     requestRenderLoop();
   }
@@ -239,6 +256,7 @@ async function init(): Promise<void> {
       choreo.shakeX,
       choreo.shakeY,
     );
+    syncTextOverlay();
 
     currentRenderer.render({
       width: pendingWidth,
@@ -303,7 +321,9 @@ async function init(): Promise<void> {
   bindDprWatcher();
 
   const triggerReplay = (): void => {
+    textReveal?.reset();
     choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, true);
+    syncTextOverlay();
     requestRenderLoop();
   };
 
@@ -345,6 +365,7 @@ async function init(): Promise<void> {
   const onReducedMotionChange = (): void => {
     if (reducedMotionQuery.matches && choreo.isAnimating) {
       choreo.launch(getChoreoMetrics(), true, false);
+      syncTextOverlay();
     }
     requestRenderLoop();
   };

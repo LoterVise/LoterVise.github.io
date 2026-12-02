@@ -6,6 +6,7 @@ import {
   LIFT_VERTICAL_FRACTION,
   PRE_DELAY_FIRST_SEC,
   PRE_DELAY_REPLAY_SEC,
+  TEXT_REVEAL_DURATION_SEC,
 } from '../config/renderConfig.ts';
 
 export type ChoreoPhase =
@@ -21,6 +22,7 @@ export type ChoreoPhase =
   | 'breakthrough'
   | 'centerPause'
   | 'liftToTop'
+  | 'textReveal'
   | 'settled';
 
 export interface BreakthroughMetrics {
@@ -46,7 +48,7 @@ export class BreakthroughChoreography {
   x = 0;
   y = 0;
   scale = 1;
-  contentProgress = 0;
+  textRevealTime = 0;
   fromX = 0;
   toX = 0;
   private liftFromY = 0;
@@ -88,7 +90,7 @@ export class BreakthroughChoreography {
       this.x = 0;
       this.y = target.y;
       this.scale = target.scale;
-      this.contentProgress = 1;
+      this.textRevealTime = TEXT_REVEAL_DURATION_SEC;
       this.shakeTimer = 99;
       this.shakeStrength = 0;
       this.shakeX = 0;
@@ -104,7 +106,7 @@ export class BreakthroughChoreography {
     this.x = this.fromX;
     this.y = 0;
     this.scale = 1;
-    this.contentProgress = 0;
+    this.textRevealTime = 0;
     this.liftFromY = 0;
     this.liftFromScale = 1;
     this.shakeTimer = 99;
@@ -131,7 +133,7 @@ export class BreakthroughChoreography {
       const target = this.computeLiftTarget(metrics);
       this.y = target.y;
       this.scale = target.scale;
-      this.contentProgress = 1;
+      this.textRevealTime = TEXT_REVEAL_DURATION_SEC;
       return;
     }
 
@@ -238,7 +240,7 @@ export class BreakthroughChoreography {
           this.x = 0;
           this.y = 0;
           this.scale = 1;
-          this.contentProgress = 0;
+          this.textRevealTime = 0;
           this.phase = 'centerPause';
           this.phaseTime = 0;
           this.triggerShake(0.160);
@@ -248,7 +250,7 @@ export class BreakthroughChoreography {
       case 'centerPause': {
         this.y = 0;
         this.scale = 1;
-        this.contentProgress = 0;
+        this.textRevealTime = 0;
         if (this.phaseTime >= CENTER_PAUSE_SEC) {
           this.phase = 'liftToTop';
           this.phaseTime = 0;
@@ -263,12 +265,23 @@ export class BreakthroughChoreography {
         const target = this.computeLiftTarget(metrics);
         this.y = this.liftFromY + (target.y - this.liftFromY) * glide;
         this.scale = this.liftFromScale + (target.scale - this.liftFromScale) * glide;
-        const textU = Math.max(0, Math.min(1, (u - 0.42) / 0.58));
-        this.contentProgress = textU * textU * (3 - 2 * textU);
+        this.textRevealTime = 0;
         if (u >= 1) {
           this.y = target.y;
           this.scale = target.scale;
-          this.contentProgress = 1;
+          this.phase = 'textReveal';
+          this.phaseTime = 0;
+          this.textRevealTime = 0;
+        }
+        break;
+      }
+      case 'textReveal': {
+        const target = this.computeLiftTarget(metrics);
+        this.y = target.y;
+        this.scale = target.scale;
+        this.textRevealTime = Math.min(TEXT_REVEAL_DURATION_SEC, this.phaseTime);
+        if (this.phaseTime >= TEXT_REVEAL_DURATION_SEC) {
+          this.textRevealTime = TEXT_REVEAL_DURATION_SEC;
           this.phase = 'settled';
           this.phaseTime = 0;
         }

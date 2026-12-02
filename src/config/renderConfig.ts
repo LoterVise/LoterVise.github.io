@@ -18,3 +18,4 @@ export const LIFT_DURATION_SEC = 0.95;
 export const LIFT_DESKTOP_SCALE = 0.62;
 export const LIFT_MOBILE_SCALE = 0.72;
 export const LIFT_VERTICAL_FRACTION = 0.62;
+export const TEXT_REVEAL_DURATION_SEC = 1.75;

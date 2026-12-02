@@ -1,3 +1,24 @@
+:root {
+  /* Основний шрифт (можна змінити тут або окремо для кожного рядка нижче) */
+  --font-main: -apple-system, BlinkMacSystemFont, 'Lucida Console', 'Segoe UI', system-ui, sans-serif;
+  --font-brand: var(--font-main);
+  /* Lotervise */
+  --font-name: var(--font-main);
+  /* Andrii Perehinets */
+  --font-role: var(--font-main);
+  /* software developer */
+
+  /* Розміри шрифтів */
+  --size-brand: clamp(2rem, 4vw, 2.8rem);
+  --size-name: clamp(1.25rem, 2.25vw, 1.85rem);
+  --size-role: clamp(1.42rem, 2.55vw, 2.1rem);
+
+  /* Кольори тексту */
+  --color-brand: rgba(246, 243, 238, 0.80);
+  --color-name: rgba(246, 243, 238, 0.80);
+  --color-role: rgba(238, 200, 168, 0.74);
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -11,7 +32,7 @@ body {
   overflow: hidden;
   background: #040508;
   color: #f5f5f7;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-main);
 }
 
 #gpu-canvas {
@@ -23,6 +44,77 @@ body {
   background: #040508;
   content-visibility: auto;
   contain-intrinsic-size: auto 100vw auto 100vh;
+}
+
+.hero-text {
+  --text-top: 30%;
+  position: fixed;
+  top: var(--text-top);
+  left: 50%;
+  width: min(46rem, 92vw);
+  padding-top: clamp(0.45rem, 1.35vh, 1.0rem);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  z-index: 1;
+  pointer-events: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hero-text:not([data-ready='true']) {
+  opacity: 0;
+}
+
+.hero-brand,
+.hero-name,
+.hero-role {
+  pointer-events: auto;
+}
+
+.hero-brand {
+  font-family: var(--font-brand);
+  font-size: var(--size-brand);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: 0.04em;
+  color: var(--color-brand);
+  text-shadow: 0 0 28px rgba(255, 128, 38, 0.22);
+}
+
+.hero-name {
+  margin-top: clamp(0.35rem, 1.0vh, 0.72rem);
+  font-family: var(--font-name);
+  font-size: var(--size-name);
+  font-weight: 400;
+  line-height: 1.22;
+  letter-spacing: 0.03em;
+  color: var(--color-name);
+}
+
+.hero-role {
+  margin-top: clamp(0.3rem, 0.8vh, 0.55rem);
+  font-family: var(--font-role);
+  font-size: var(--size-role);
+  font-weight: 400;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  color: var(--color-role);
+}
+
+.hero-word {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.hero-char {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.hero-word:last-child .hero-char:last-child {
+  letter-spacing: 0;
 }
 
 .fallback {
@@ -56,4 +148,10 @@ body {
   padding: 0.35rem 0.7rem;
   max-width: min(30rem, 80vw);
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-char {
+    will-change: auto;
+  }
 }
