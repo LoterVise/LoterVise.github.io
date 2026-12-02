@@ -3,6 +3,7 @@ import {
   LIFT_DESKTOP_SCALE,
   LIFT_DURATION_SEC,
   LIFT_MOBILE_SCALE,
+  LIFT_MOBILE_VERTICAL_FRACTION,
   LIFT_VERTICAL_FRACTION,
   PRE_DELAY_FIRST_SEC,
   PRE_DELAY_REPLAY_SEC,
@@ -158,7 +159,8 @@ export function evalStudyingLayout(
   const main = evalMainRowLayout(mainCount, metrics, heroBottomRatio);
   const pitchRatio = 1.28;
   const heightPerTile = 2.18;
-  const bottomMargin = metrics.visibleHalfH * 0.035;
+  const bottomMargin =
+    metrics.aspect < 1.0 ? metrics.visibleHalfH * 0.56 : metrics.visibleHalfH * 0.035;
   const mainBottomY = main.targetY - main.tileScale * 0.5;
   const studyGapY = Math.max(0.11, main.tileScale * 0.36);
   const maxTrayHByVert = Math.max(
@@ -374,9 +376,10 @@ export class BreakthroughChoreography {
   }
 
   computeLiftTarget(metrics: BreakthroughMetrics): { y: number; scale: number } {
+    const isDesktop = metrics.aspect >= 1.0;
     return {
-      y: metrics.visibleHalfH * LIFT_VERTICAL_FRACTION,
-      scale: metrics.aspect >= 1.0 ? LIFT_DESKTOP_SCALE : LIFT_MOBILE_SCALE,
+      y: metrics.visibleHalfH * (isDesktop ? LIFT_VERTICAL_FRACTION : LIFT_MOBILE_VERTICAL_FRACTION),
+      scale: isDesktop ? LIFT_DESKTOP_SCALE : LIFT_MOBILE_SCALE,
     };
   }
 
