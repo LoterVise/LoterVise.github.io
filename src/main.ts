@@ -24,16 +24,25 @@ function showFallbackError(message: string): void {
   fallback.hidden = false;
 }
 
-function computeCanvasPixelsFromRect(canvas: HTMLCanvasElement): { width: number; height: number } {
+function computeCanvasPixelsFromRect(
+  canvas: HTMLCanvasElement,
+  maxDpr = MAX_DPR,
+): { width: number; height: number } {
   const rect = canvas.getBoundingClientRect();
   const cssW = rect.width > 0 ? rect.width : window.innerWidth;
   const cssH = rect.height > 0 ? rect.height : window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   return {
     width: Math.max(0, Math.floor(cssW * dpr)),
     height: Math.max(0, Math.floor(cssH * dpr)),
   };
 }
+
+const FPS_LOW_THRESHOLD = 17;
+const FPS_WINDOW_MS = 1000;
+const FPS_CONSECUTIVE_BAD_WINDOWS = 3;
+const FPS_WARMUP_MS = 1500;
+const FPS_MAX_FRAME_DELTA_MS = 250;
 
 async function init(): Promise<void> {
   const canvasEl = document.querySelector<HTMLCanvasElement>('#gpu-canvas');
@@ -134,7 +143,8 @@ async function init(): Promise<void> {
   const choreo = new BreakthroughChoreography();
   choreo.setSkillCount(mainSkills.length, studyingSkills.length);
 
-  const initialSize = computeCanvasPixelsFromRect(canvas);
+  let effectiveMaxDpr = MAX_DPR;
+  const initialSize = computeCanvasPixelsFromRect(canvas, effectiveMaxDpr);
   let pendingWidth = initialSize.width;
   let pendingHeight = initialSize.height;
   if (pendingWidth > 0 && pendingHeight > 0) {
@@ -151,12 +161,24 @@ async function init(): Promise<void> {
   let lastTime = 0;
   let elapsedTime = 0;
   let isSkipped = false;
+  let fpsWindowMs = 0;
+  let fpsWindowFrames = 0;
+  let fpsBadWindows = 0;
+  let fpsCooldownUntil = 0;
+
+  function resetFpsMonitor(now = 0): void {
+    fpsWindowMs = 0;
+    fpsWindowFrames = 0;
+    fpsBadWindows = 0;
+    fpsCooldownUntil = now > 0 ? now + FPS_WARMUP_MS : 0;
+  }
 
   function stopRenderLoop(): void {
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
+    resetFpsMonitor();
   }
 
   function requestRenderLoop(): void {
@@ -390,10 +412,43 @@ async function init(): Promise<void> {
     if (canvas.height !== pendingHeight) canvas.height = pendingHeight;
 
     if (lastTime === 0) lastTime = now;
-    const rawDt = Math.min(0.033, Math.max(0.001, (now - lastTime) * 0.001));
+    const frameDeltaMs = now - lastTime;
+    const rawDt = Math.min(0.033, Math.max(0.001, frameDeltaMs * 0.001));
     lastTime = now;
 
     const reduceMotion = reducedMotionQuery.matches;
+    if (!reduceMotion && frameDeltaMs > 0) {
+      if (fpsCooldownUntil === 0) {
+        fpsCooldownUntil = now + FPS_WARMUP_MS;
+      } else if (now >= fpsCooldownUntil && frameDeltaMs <= FPS_MAX_FRAME_DELTA_MS) {
+        fpsWindowMs += frameDeltaMs;
+        fpsWindowFrames += 1;
+        if (fpsWindowMs >= FPS_WINDOW_MS) {
+          const avgFps = (fpsWindowFrames * 1000) / fpsWindowMs;
+          fpsWindowMs = 0;
+          fpsWindowFrames = 0;
+          if (avgFps < FPS_LOW_THRESHOLD) {
+            fpsBadWindows += 1;
+            if (fpsBadWindows >= FPS_CONSECUTIVE_BAD_WINDOWS) {
+              const deviceDpr = window.devicePixelRatio || 1;
+              if (effectiveMaxDpr > 1 && deviceDpr > 1) {
+                effectiveMaxDpr = 1;
+                resetFpsMonitor(now);
+                const nextSize = computeCanvasPixelsFromRect(canvas, effectiveMaxDpr);
+                applyPendingResize(nextSize.width, nextSize.height);
+                if (canvas.width !== pendingWidth) canvas.width = pendingWidth;
+                if (canvas.height !== pendingHeight) canvas.height = pendingHeight;
+              } else {
+                enterMinimalMode();
+                return;
+              }
+            }
+          } else {
+            fpsBadWindows = 0;
+          }
+        }
+      }
+    }
     if (!reduceMotion) {
       elapsedTime += rawDt;
     } else if (elapsedTime === 0) {
@@ -564,11 +619,11 @@ async function init(): Promise<void> {
     if (!entry) return;
 
     const rawDpr = window.devicePixelRatio || 1;
-    const clampedDpr = Math.min(rawDpr, MAX_DPR);
+    const clampedDpr = Math.min(rawDpr, effectiveMaxDpr);
 
     let nextW: number;
     let nextH: number;
-    if (entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize.length > 0 && rawDpr <= MAX_DPR) {
+    if (entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize.length > 0 && rawDpr <= effectiveMaxDpr) {
       nextW = entry.devicePixelContentBoxSize[0].inlineSize;
       nextH = entry.devicePixelContentBoxSize[0].blockSize;
     } else {
@@ -604,7 +659,7 @@ async function init(): Promise<void> {
   let dprMediaQuery: MediaQueryList | null = null;
   const onDprChange = (): void => {
     bindDprWatcher();
-    const size = computeCanvasPixelsFromRect(canvas);
+    const size = computeCanvasPixelsFromRect(canvas, effectiveMaxDpr);
     applyPendingResize(size.width, size.height);
   };
   function bindDprWatcher(): void {
