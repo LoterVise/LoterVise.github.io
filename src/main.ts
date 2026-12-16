@@ -291,6 +291,8 @@ async function init(): Promise<void> {
   let settledTime = 0;
   let lastStudyingVisible = false;
   let lastStudyingHeaderKey = '';
+  let lastTextPhase = '';
+  let skillLayoutSynced = false;
   let heroBottomRatio = 0.50;
 
   const measureHeroBottomRatio = (): void => {
@@ -308,8 +310,12 @@ async function init(): Promise<void> {
     aspect: camera.aspect,
   });
 
-  function syncTextOverlay(): void {
+  function syncTextOverlay(force = false): void {
     if (!textReveal) return;
+    if (!force && choreo.phase !== 'textReveal' && lastTextPhase === choreo.phase) {
+      return;
+    }
+    lastTextPhase = choreo.phase;
     const target = choreo.computeLiftTarget(getChoreoMetrics());
     textReveal.setTopPercent(camera.getLogoBottomViewportPercent(target.y, target.scale));
     textReveal.update(
@@ -328,8 +334,9 @@ async function init(): Promise<void> {
     cornerWidgetsEl.dataset.visible = visible ? 'true' : 'false';
   }
 
-  function syncStudyingHeader(): void {
+  function syncStudyingHeader(force = false): void {
     if (!studyingHeaderEl || studyingSkills.length === 0) return;
+    if (!force && choreo.phase === 'settled' && lastStudyingVisible) return;
     const visible =
       choreo.phase === 'settled' ||
       (choreo.phase === 'skillsReveal' && choreo.studyingHeaderReveal >= 0.45);
@@ -385,9 +392,10 @@ async function init(): Promise<void> {
     }
 
     camera.updateMetrics(w, h);
-    syncTextOverlay();
+    skillLayoutSynced = false;
+    syncTextOverlay(true);
     measureHeroBottomRatio();
-    syncStudyingHeader();
+    syncStudyingHeader(true);
     currentRenderer?.resize(w, h);
     requestRenderLoop();
   }
@@ -586,14 +594,23 @@ async function init(): Promise<void> {
         activeSkillCount++;
 
         if (isSkillsSettled && skillOverlay) {
-          skillOverlay.updateButtonRect(
+          // Handled once per settled/resize via skillLayoutSynced
+        }
+      }
+      if (isSkillsSettled && !skillLayoutSynced) {
+        for (let i = 0; i < allSkills.length; i++) {
+          const pose =
+            i < mainSkills.length
+              ? choreo.evalSkillPose(i, metrics, heroBottomRatio)
+              : choreo.evalStudyingSkillPose(i - mainSkills.length, metrics, heroBottomRatio);
+          if (!pose.visible) continue;
+          skillOverlay?.updateButtonRect(
             i,
             camera.projectWorldRectToCss(pose.targetX, pose.targetY, pose.scale, cssW, cssH),
           );
         }
-      }
-      if (isSkillsSettled) {
         skillOverlay?.syncLayoutBatchComplete();
+        skillLayoutSynced = true;
       }
     }
 
@@ -649,8 +666,9 @@ async function init(): Promise<void> {
 
   const heroObserver = heroTextEl
     ? new ResizeObserver(() => {
+        skillLayoutSynced = false;
         measureHeroBottomRatio();
-        syncStudyingHeader();
+        syncStudyingHeader(true);
         if (reducedMotionQuery.matches) {
           requestRenderLoop();
         }
@@ -684,12 +702,14 @@ async function init(): Promise<void> {
     skillTiltY.fill(0);
     lastStudyingVisible = false;
     lastStudyingHeaderKey = '';
+    lastTextPhase = '';
+    skillLayoutSynced = false;
     settledTime = 0;
     choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, true);
-    syncTextOverlay();
+    syncTextOverlay(true);
     syncCornerDock();
     measureHeroBottomRatio();
-    syncStudyingHeader();
+    syncStudyingHeader(true);
     requestRenderLoop();
   };
 

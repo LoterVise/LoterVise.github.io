@@ -654,6 +654,8 @@ export async function createWebGPURenderer(
   let needsResize = true;
   let pendingWidth = Math.max(0, Math.floor(canvas.width));
   let pendingHeight = Math.max(0, Math.floor(canvas.height));
+  let warmedSkillPipelines = false;
+  const zeroSkillInstance = new Float32Array(SKILL_INSTANCE_FLOATS);
 
   let bgSceneTex: GPUTexture | null = null;
   let bgSceneView: GPUTextureView | null = null;
@@ -1046,6 +1048,7 @@ export async function createWebGPURenderer(
         scenePass.drawIndexed(glassMesh.indexCount);
 
         if (skillBackPipeline && skillFrontPipeline && (activeTray || activeSkillCount > 0)) {
+          warmedSkillPipelines = true;
           const backPipe = skillBackPipeline;
           const frontPipe = skillFrontPipeline;
           const drawSkillBatch = (
@@ -1070,6 +1073,36 @@ export async function createWebGPURenderer(
           }
           if (activeSkillCount > 0 && tileMesh && skillBindGroup) {
             drawSkillBatch(tileMesh, skillBindGroup, activeSkillCount);
+          }
+        } else if (
+          !warmedSkillPipelines &&
+          skillBackPipeline &&
+          skillFrontPipeline &&
+          tileMesh &&
+          skillBindGroup &&
+          skillInstanceBuffer
+        ) {
+          // Warm up skill PSOs and texture_2d_array residency during preDelay using a 0-clip-pos degenerate triangle
+          warmedSkillPipelines = true;
+          device.queue.writeBuffer(skillInstanceBuffer, 0, zeroSkillInstance);
+          scenePass.setVertexBuffer(0, tileMesh.vertexBuffer);
+          scenePass.setIndexBuffer(tileMesh.indexBuffer, 'uint32');
+          scenePass.setPipeline(skillBackPipeline);
+          scenePass.setBindGroup(0, skillBindGroup);
+          scenePass.drawIndexed(3, 1);
+          scenePass.setPipeline(skillFrontPipeline);
+          scenePass.setBindGroup(0, skillBindGroup);
+          scenePass.drawIndexed(3, 1);
+          if (trayMesh && trayBindGroup && trayInstanceBuffer) {
+            device.queue.writeBuffer(trayInstanceBuffer, 0, zeroSkillInstance);
+            scenePass.setVertexBuffer(0, trayMesh.vertexBuffer);
+            scenePass.setIndexBuffer(trayMesh.indexBuffer, 'uint32');
+            scenePass.setPipeline(skillBackPipeline);
+            scenePass.setBindGroup(0, trayBindGroup);
+            scenePass.drawIndexed(3, 1);
+            scenePass.setPipeline(skillFrontPipeline);
+            scenePass.setBindGroup(0, trayBindGroup);
+            scenePass.drawIndexed(3, 1);
           }
         }
         scenePass.end();

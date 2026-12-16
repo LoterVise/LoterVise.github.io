@@ -703,6 +703,7 @@ html.is-minimal body {
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
+  will-change: opacity;
   transition:
     opacity 0.28s ease-out,
     visibility 0s linear 0.28s;
