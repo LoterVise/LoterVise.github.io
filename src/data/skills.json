@@ -52,7 +52,7 @@
             "density": 0.88
         },
         "level": "Runtime & APIs",
-        "description": "Developed backend APIs in a team of 8 people, where I served as team lead  using Express, Prisma, Zod, and JWT. Mostly generated code with AI agents, focusing on architecture, integration, and reviews."
+        "description": "Developed backend APIs in a team of 8 people, where I served as team lead using Express, Prisma, Zod, and JWT. Mostly generated code with AI agents, focusing on architecture, integration, and reviews."
     },
     {
         "id": "java",
@@ -63,7 +63,7 @@
             "density": 0.85
         },
         "level": "OOP & Backend",
-        "description": "Worked on Spring Boot backends (JPA, OAuth2, Redis) and desktop apps. Mostly relied primarily on AI agents for coding, focusing on architecture, API integration, and testing."
+        "description": "Worked on Spring Boot backends (JPA, OAuth2, Redis) and desktop apps. Primarily relied on AI agents for coding, focusing on architecture, API integration, and testing."
     },
     {
         "id": "python",

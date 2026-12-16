@@ -73,14 +73,26 @@ function readStatusSummary(): {
   return { badge, headline, metaItems, contactLinks };
 }
 
+export type MinimalFallbackReason = 'unsupported' | 'performance' | 'lost';
+
+const FALLBACK_NOTICES: Record<MinimalFallbackReason, string> = {
+  unsupported:
+    'The full interactive 3D experience could not be loaded because WebGPU is unavailable on this browser or device. Displaying a lightweight minimalist version instead.',
+  performance:
+    'Switched to the lightweight minimalist version to keep scrolling and interaction smooth because the 3D scene ran below target frame rate on this device.',
+  lost:
+    'The WebGPU graphics context was interrupted by the system. Displaying the lightweight minimalist version instead.',
+};
+
 /**
- * Renders the lightweight static minimalist page used when WebGPU is unavailable or lost.
+ * Renders the lightweight static minimalist page used when WebGPU is unavailable, lost, or throttled.
  */
 export function mountMinimalPage(
   container: HTMLElement,
   mainSkills: readonly SkillItem[],
   studyingSkills: readonly SkillItem[],
   skillOverlay: SkillOverlayController | null,
+  reason: MinimalFallbackReason = 'unsupported',
 ): void {
   const { brand, name, role } = readHeroCopy();
   const { badge, headline, metaItems, contactLinks } = readStatusSummary();
@@ -209,8 +221,7 @@ export function mountMinimalPage(
   infoDot.setAttribute('aria-hidden', 'true');
 
   const note = document.createElement('p');
-  note.textContent =
-    'The full interactive 3D experience could not be loaded because WebGPU is unavailable on this browser or device. Displaying a lightweight minimalist version instead.';
+  note.textContent = FALLBACK_NOTICES[reason];
 
   noticeBox.append(infoDot, note);
   footer.appendChild(noticeBox);

@@ -10,9 +10,10 @@ import {
   createWebGPURenderer,
   SKILL_INSTANCE_FLOATS,
   type LogoRenderer,
+  type SceneFrameState,
   type SkillRenderResources,
 } from './renderer.ts';
-import { mountMinimalPage } from './ui/minimalPage.ts';
+import { mountMinimalPage, type MinimalFallbackReason } from './ui/minimalPage.ts';
 import { buildSkillIconAtlas } from './ui/skillAtlas.ts';
 import { SkillOverlayController } from './ui/skillOverlay.ts';
 import { TextRevealController } from './ui/textReveal.ts';
@@ -43,6 +44,8 @@ const FPS_WINDOW_MS = 1000;
 const FPS_CONSECUTIVE_BAD_WINDOWS = 3;
 const FPS_WARMUP_MS = 1500;
 const FPS_MAX_FRAME_DELTA_MS = 250;
+const TRAY_SIGMA: readonly [number, number, number] = [0.04, 0.04, 0.06];
+const TRAY_RIM_TINT: readonly [number, number, number] = [0.85, 0.92, 1.05];
 
 async function init(): Promise<void> {
   const canvasEl = document.querySelector<HTMLCanvasElement>('#gpu-canvas');
@@ -79,7 +82,7 @@ async function init(): Promise<void> {
     skillOverlay?.refreshActivePosition();
   };
 
-  function enterMinimalMode(): void {
+  function enterMinimalMode(reason: MinimalFallbackReason = 'unsupported'): void {
     if (minimalMode || tornDown) return;
     minimalMode = true;
     cleanupWebGpuListeners?.();
@@ -93,7 +96,7 @@ async function init(): Promise<void> {
     if (hitLayerEl) hitLayerEl.hidden = true;
 
     if (minimalPageEl) {
-      mountMinimalPage(minimalPageEl, mainSkills, studyingSkills, skillOverlay);
+      mountMinimalPage(minimalPageEl, mainSkills, studyingSkills, skillOverlay, reason);
       window.addEventListener('resize', onMinimalResize);
     } else {
       showFallbackError('WebGPU недоступний у цьому браузері.');
@@ -112,11 +115,13 @@ async function init(): Promise<void> {
   }
 
   if (!('gpu' in navigator)) {
-    enterMinimalMode();
+    enterMinimalMode('unsupported');
     registerMinimalPageHide();
     return;
   }
 
+  // Start async SVG decoding/rasterization in parallel with synchronous 3D mesh generation
+  const skillAtlasPromise = allSkills.length > 0 ? buildSkillIconAtlas(allSkills) : Promise.resolve(null);
   const logoGeo = buildLogoGeometry();
   const logoHalfW = (logoGeo.bounds.maxX - logoGeo.bounds.minX) * 0.5;
   const logoHalfH = (logoGeo.bounds.maxY - logoGeo.bounds.minY) * 0.5;
@@ -124,7 +129,7 @@ async function init(): Promise<void> {
 
   const tileGeo = buildSkillTileGeometry();
   const trayGeo = studyingSkills.length > 0 ? buildSkillTrayGeometry() : undefined;
-  const skillAtlas = allSkills.length > 0 ? await buildSkillIconAtlas(allSkills) : null;
+  const skillAtlas = await skillAtlasPromise;
   const skillResources: SkillRenderResources | undefined =
     skillAtlas && skillAtlas.layerCount > 0 ? { tileGeo, trayGeo, atlas: skillAtlas } : undefined;
   const skillInstances =
@@ -154,7 +159,6 @@ async function init(): Promise<void> {
   }
 
   let currentRenderer: LogoRenderer | null = null;
-  let rendererPaused = false;
   let recoveryInProgress = false;
   let webgpuRetryUsed = false;
   let rafId = 0;
@@ -187,7 +191,6 @@ async function init(): Promise<void> {
       minimalMode ||
       document.hidden ||
       isSkipped ||
-      rendererPaused ||
       recoveryInProgress ||
       !currentRenderer
     ) {
@@ -203,12 +206,6 @@ async function init(): Promise<void> {
 
   let canvasListenersAttached = false;
 
-  const onCanvasClick = (): void => {
-    if (canvas.dataset.clickReplay === 'true') {
-      triggerReplay();
-    }
-  };
-
   const onContentVisibilityChange = (event: Event): void => {
     const cvEvent = event as Event & { skipped?: boolean };
     isSkipped = Boolean(cvEvent.skipped);
@@ -221,14 +218,12 @@ async function init(): Promise<void> {
 
   function bindCanvasListeners(target: HTMLCanvasElement): void {
     if (canvasListenersAttached) return;
-    target.addEventListener('click', onCanvasClick);
     target.addEventListener('contentvisibilityautostatechange', onContentVisibilityChange);
     canvasListenersAttached = true;
   }
 
   function unbindCanvasListeners(target: HTMLCanvasElement): void {
     if (!canvasListenersAttached) return;
-    target.removeEventListener('click', onCanvasClick);
     target.removeEventListener('contentvisibilityautostatechange', onContentVisibilityChange);
     canvasListenersAttached = false;
   }
@@ -254,7 +249,6 @@ async function init(): Promise<void> {
       }
       if (retryResult.renderer) {
         currentRenderer = retryResult.renderer;
-        rendererPaused = false;
         if (pendingWidth > 0 && pendingHeight > 0) {
           currentRenderer.resize(pendingWidth, pendingHeight);
         }
@@ -265,7 +259,7 @@ async function init(): Promise<void> {
     }
 
     recoveryInProgress = false;
-    enterMinimalMode();
+    enterMinimalMode('lost');
   }
 
   const webgpuResult = await createWebGPURenderer(
@@ -280,7 +274,7 @@ async function init(): Promise<void> {
   }
 
   if (!webgpuResult.renderer) {
-    enterMinimalMode();
+    enterMinimalMode('unsupported');
     registerMinimalPageHide();
     return;
   }
@@ -303,12 +297,62 @@ async function init(): Promise<void> {
     }
   };
 
-  const getChoreoMetrics = () => ({
+  const choreoMetrics = {
     visibleHalfW: camera.visibleHalfW,
     visibleHalfH: camera.visibleHalfH,
     logoMinX,
     aspect: camera.aspect,
-  });
+  };
+
+  const getChoreoMetrics = () => {
+    choreoMetrics.visibleHalfW = camera.visibleHalfW;
+    choreoMetrics.visibleHalfH = camera.visibleHalfH;
+    choreoMetrics.aspect = camera.aspect;
+    return choreoMetrics;
+  };
+
+  const writeGlassInstance = (
+    outBuf: Float32Array,
+    base: number,
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    rotX: number,
+    rotY: number,
+    rotZ: number,
+    sigma: readonly [number, number, number],
+    layerIdx: number,
+    rimTint: readonly [number, number, number],
+    rimBoost: number,
+    iconReveal: number,
+  ): void => {
+    camera.writeTileMatrices(x, y, z, scale, rotX, rotY, rotZ, outBuf, base, base + 16);
+    outBuf[base + 32] = sigma[0];
+    outBuf[base + 33] = sigma[1];
+    outBuf[base + 34] = sigma[2];
+    outBuf[base + 35] = layerIdx;
+    outBuf[base + 36] = rimTint[0] * rimBoost;
+    outBuf[base + 37] = rimTint[1] * rimBoost;
+    outBuf[base + 38] = rimTint[2] * rimBoost;
+    outBuf[base + 39] = iconReveal;
+  };
+
+  const frameState: SceneFrameState = {
+    width: pendingWidth,
+    height: pendingHeight,
+    mvpMat: camera.mvpMat,
+    modelMat: camera.modelMat,
+    cameraX: 0,
+    cameraY: 0,
+    cameraZ: camera.cameraZ,
+    elapsedTime: 0,
+    shakeNdcX: 0,
+    shakeNdcY: 0,
+    skillInstances,
+    skillCount: 0,
+    trayInstance: undefined,
+  };
 
   function syncTextOverlay(force = false): void {
     if (!textReveal) return;
@@ -407,7 +451,6 @@ async function init(): Promise<void> {
       minimalMode ||
       document.hidden ||
       isSkipped ||
-      rendererPaused ||
       recoveryInProgress ||
       !currentRenderer
     ) {
@@ -446,7 +489,7 @@ async function init(): Promise<void> {
                 if (canvas.width !== pendingWidth) canvas.width = pendingWidth;
                 if (canvas.height !== pendingHeight) canvas.height = pendingHeight;
               } else {
-                enterMinimalMode();
+                enterMinimalMode('performance');
                 return;
               }
             }
@@ -488,32 +531,6 @@ async function init(): Promise<void> {
     const isSkillsSettled = choreo.phase === 'settled';
     skillOverlay?.setEnabled(isSkillsSettled);
 
-    const writeGlassInstance = (
-      outBuf: Float32Array,
-      base: number,
-      x: number,
-      y: number,
-      z: number,
-      scale: number,
-      rotX: number,
-      rotY: number,
-      rotZ: number,
-      sigma: readonly [number, number, number],
-      layerIdx: number,
-      rimTint: readonly [number, number, number],
-      iconReveal: number,
-    ): void => {
-      camera.writeTileMatrices(x, y, z, scale, rotX, rotY, rotZ, outBuf, base, base + 16);
-      outBuf[base + 32] = sigma[0];
-      outBuf[base + 33] = sigma[1];
-      outBuf[base + 34] = sigma[2];
-      outBuf[base + 35] = layerIdx;
-      outBuf[base + 36] = rimTint[0];
-      outBuf[base + 37] = rimTint[1];
-      outBuf[base + 38] = rimTint[2];
-      outBuf[base + 39] = iconReveal;
-    };
-
     const shouldPopulateSkills =
       skillInstances &&
       allSkills.length > 0 &&
@@ -533,9 +550,10 @@ async function init(): Promise<void> {
             LOCKED_PITCH,
             trayPose.rotY,
             trayPose.rotZ,
-            [0.04, 0.04, 0.06],
+            TRAY_SIGMA,
             0,
-            [0.85, 0.92, 1.05],
+            TRAY_RIM_TINT,
+            1.0,
             0,
           );
           hasActiveTray = true;
@@ -547,8 +565,9 @@ async function init(): Promise<void> {
       const snapHover = reduceMotion;
       const springAlpha = snapHover ? 1 : 1 - Math.exp(-rawDt * 14);
       const tiltAlpha = snapHover ? 1 : 1 - Math.exp(-rawDt * 16);
-      const cssW = window.innerWidth || pendingWidth;
-      const cssH = window.innerHeight || pendingHeight;
+      const needSyncButtons = isSkillsSettled && !skillLayoutSynced && Boolean(skillOverlay);
+      const cssW = needSyncButtons ? window.innerWidth || pendingWidth : 0;
+      const cssH = needSyncButtons ? window.innerHeight || pendingHeight : 0;
 
       for (let i = 0; i < allSkills.length; i++) {
         const pose =
@@ -588,47 +607,36 @@ async function init(): Promise<void> {
           pose.rotZ,
           skill.sigma,
           i,
-          [skill.rimTint[0] * rimBoost, skill.rimTint[1] * rimBoost, skill.rimTint[2] * rimBoost],
+          skill.rimTint,
+          rimBoost,
           pose.iconReveal,
         );
         activeSkillCount++;
 
-        if (isSkillsSettled && skillOverlay) {
-          // Handled once per settled/resize via skillLayoutSynced
-        }
-      }
-      if (isSkillsSettled && !skillLayoutSynced) {
-        for (let i = 0; i < allSkills.length; i++) {
-          const pose =
-            i < mainSkills.length
-              ? choreo.evalSkillPose(i, metrics, heroBottomRatio)
-              : choreo.evalStudyingSkillPose(i - mainSkills.length, metrics, heroBottomRatio);
-          if (!pose.visible) continue;
-          skillOverlay?.updateButtonRect(
+        if (needSyncButtons) {
+          skillOverlay!.updateButtonRect(
             i,
             camera.projectWorldRectToCss(pose.targetX, pose.targetY, pose.scale, cssW, cssH),
           );
         }
-        skillOverlay?.syncLayoutBatchComplete();
+      }
+      if (needSyncButtons) {
+        skillOverlay!.syncLayoutBatchComplete();
         skillLayoutSynced = true;
       }
     }
 
-    currentRenderer.render({
-      width: pendingWidth,
-      height: pendingHeight,
-      mvpMat: camera.mvpMat,
-      modelMat: camera.modelMat,
-      cameraX: choreo.shakeX,
-      cameraY: choreo.shakeY,
-      cameraZ: camera.cameraZ,
-      elapsedTime: reduceMotion ? 2.6 : elapsedTime,
-      shakeNdcX: -choreo.shakeX / Math.max(0.001, camera.visibleHalfW),
-      shakeNdcY: -choreo.shakeY / Math.max(0.001, camera.visibleHalfH),
-      skillInstances,
-      skillCount: activeSkillCount,
-      trayInstance: hasActiveTray ? trayInstance : undefined,
-    });
+    frameState.width = pendingWidth;
+    frameState.height = pendingHeight;
+    frameState.cameraX = choreo.shakeX;
+    frameState.cameraY = choreo.shakeY;
+    frameState.cameraZ = camera.cameraZ;
+    frameState.elapsedTime = reduceMotion ? 2.6 : elapsedTime;
+    frameState.shakeNdcX = -choreo.shakeX / Math.max(0.001, camera.visibleHalfW);
+    frameState.shakeNdcY = -choreo.shakeY / Math.max(0.001, camera.visibleHalfH);
+    frameState.skillCount = activeSkillCount;
+    frameState.trayInstance = hasActiveTray ? trayInstance : undefined;
+    currentRenderer.render(frameState);
 
     if (!reduceMotion || choreo.isAnimating) {
       rafId = requestAnimationFrame(renderFrame);

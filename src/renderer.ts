@@ -373,34 +373,6 @@ export async function createWebGPURenderer(
       bindGroupLayouts: [compositeBindGroupLayout],
     });
 
-    // Pass 1a: 1x sample offscreen HDR background (no MSAA waste)
-    bgPipeline = await device.createRenderPipelineAsync({
-      layout: bgPipelineLayout,
-      vertex: { module: bgModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: bgModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: HDR_FORMAT }],
-      },
-    });
-
-    // Pass 1b start: blit 1x bgSceneTex into 4x MSAA hdrMsaaTex
-    bgBlitPipeline = await device.createRenderPipelineAsync({
-      layout: blitPipelineLayout,
-      vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
-      fragment: {
-        module: postModule,
-        entryPoint: 'fs_blit',
-        targets: [{ format: HDR_FORMAT }],
-      },
-      multisample: { count: SAMPLE_COUNT },
-      depthStencil: {
-        format: 'depth24plus',
-        depthWriteEnabled: false,
-        depthCompare: 'always',
-      },
-    });
-
     const vertexBufferLayout: GPUVertexBufferLayout = {
       arrayStride: VERTEX_STRIDE_BYTES,
       attributes: [
@@ -412,72 +384,7 @@ export async function createWebGPURenderer(
       ],
     };
 
-    glassBackPipeline = await device.createRenderPipelineAsync({
-      layout: logoPipelineLayout,
-      vertex: {
-        module: logoModule,
-        entryPoint: 'vs_main',
-        buffers: [vertexBufferLayout],
-      },
-      fragment: {
-        module: logoModule,
-        entryPoint: 'fs_glass_back',
-        targets: [{ format: HDR_FORMAT }],
-      },
-      primitive: {
-        topology: 'triangle-list',
-        cullMode: 'front',
-        frontFace: 'ccw',
-      },
-      multisample: { count: SAMPLE_COUNT },
-      depthStencil: {
-        format: 'depth24plus',
-        depthWriteEnabled: true,
-        depthCompare: 'less',
-      },
-    });
-
-    glassFrontPipeline = await device.createRenderPipelineAsync({
-      layout: logoPipelineLayout,
-      vertex: {
-        module: logoModule,
-        entryPoint: 'vs_main',
-        buffers: [vertexBufferLayout],
-      },
-      fragment: {
-        module: logoModule,
-        entryPoint: 'fs_glass_front',
-        targets: [
-          {
-            format: HDR_FORMAT,
-            blend: {
-              color: {
-                srcFactor: 'one',
-                dstFactor: 'one-minus-src-alpha',
-                operation: 'add',
-              },
-              alpha: {
-                srcFactor: 'one',
-                dstFactor: 'one-minus-src-alpha',
-                operation: 'add',
-              },
-            },
-          },
-        ],
-      },
-      primitive: {
-        topology: 'triangle-list',
-        cullMode: 'back',
-        frontFace: 'ccw',
-      },
-      multisample: { count: SAMPLE_COUNT },
-      depthStencil: {
-        format: 'depth24plus',
-        depthWriteEnabled: true,
-        depthCompare: 'less-equal',
-      },
-    });
-
+    let skillPipelineLayout: GPUPipelineLayout | null = null;
     if (hasSkills && skillModule) {
       skillBindGroupLayout = device.createBindGroupLayout({
         entries: [
@@ -505,20 +412,60 @@ export async function createWebGPURenderer(
           },
         ],
       });
-      const skillPipelineLayout = device.createPipelineLayout({
+      skillPipelineLayout = device.createPipelineLayout({
         bindGroupLayouts: [skillBindGroupLayout],
       });
+    }
 
-      skillBackPipeline = await device.createRenderPipelineAsync({
-        layout: skillPipelineLayout,
+    // Compile all render pipelines in parallel to cut startup latency
+    const [
+      builtBg,
+      builtBgBlit,
+      builtGlassBack,
+      builtGlassFront,
+      builtBloomPrefilter,
+      builtBloomDownsample,
+      builtBloomUpsample,
+      builtComposite,
+      builtSkillBack,
+      builtSkillFront,
+    ] = await Promise.all([
+      // Pass 1a: 1x sample offscreen HDR background (no MSAA waste)
+      device.createRenderPipelineAsync({
+        layout: bgPipelineLayout,
+        vertex: { module: bgModule, entryPoint: 'vs_main' },
+        fragment: {
+          module: bgModule,
+          entryPoint: 'fs_main',
+          targets: [{ format: HDR_FORMAT }],
+        },
+      }),
+      // Pass 1b start: blit 1x bgSceneTex into 4x MSAA hdrMsaaTex
+      device.createRenderPipelineAsync({
+        layout: blitPipelineLayout,
+        vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
+        fragment: {
+          module: postModule,
+          entryPoint: 'fs_blit',
+          targets: [{ format: HDR_FORMAT }],
+        },
+        multisample: { count: SAMPLE_COUNT },
+        depthStencil: {
+          format: 'depth24plus',
+          depthWriteEnabled: false,
+          depthCompare: 'always',
+        },
+      }),
+      device.createRenderPipelineAsync({
+        layout: logoPipelineLayout,
         vertex: {
-          module: skillModule,
-          entryPoint: 'vs_skill',
+          module: logoModule,
+          entryPoint: 'vs_main',
           buffers: [vertexBufferLayout],
         },
         fragment: {
-          module: skillModule,
-          entryPoint: 'fs_skill_back',
+          module: logoModule,
+          entryPoint: 'fs_glass_back',
           targets: [{ format: HDR_FORMAT }],
         },
         primitive: {
@@ -532,18 +479,17 @@ export async function createWebGPURenderer(
           depthWriteEnabled: true,
           depthCompare: 'less',
         },
-      });
-
-      skillFrontPipeline = await device.createRenderPipelineAsync({
-        layout: skillPipelineLayout,
+      }),
+      device.createRenderPipelineAsync({
+        layout: logoPipelineLayout,
         vertex: {
-          module: skillModule,
-          entryPoint: 'vs_skill',
+          module: logoModule,
+          entryPoint: 'vs_main',
           buffers: [vertexBufferLayout],
         },
         fragment: {
-          module: skillModule,
-          entryPoint: 'fs_skill_front',
+          module: logoModule,
+          entryPoint: 'fs_glass_front',
           targets: [
             {
               format: HDR_FORMAT,
@@ -573,56 +519,131 @@ export async function createWebGPURenderer(
           depthWriteEnabled: true,
           depthCompare: 'less-equal',
         },
-      });
-    }
-
-    bloomPrefilterPipeline = await device.createRenderPipelineAsync({
-      layout: bloomPipelineLayout,
-      vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
-      fragment: {
-        module: postModule,
-        entryPoint: 'fs_bloom_prefilter',
-        targets: [{ format: HDR_FORMAT }],
-      },
-    });
-
-    bloomDownsamplePipeline = await device.createRenderPipelineAsync({
-      layout: bloomPipelineLayout,
-      vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
-      fragment: {
-        module: postModule,
-        entryPoint: 'fs_bloom_downsample',
-        targets: [{ format: HDR_FORMAT }],
-      },
-    });
-
-    bloomUpsamplePipeline = await device.createRenderPipelineAsync({
-      layout: bloomPipelineLayout,
-      vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
-      fragment: {
-        module: postModule,
-        entryPoint: 'fs_bloom_upsample',
-        targets: [
-          {
-            format: HDR_FORMAT,
-            blend: {
-              color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
-              alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+      }),
+      device.createRenderPipelineAsync({
+        layout: bloomPipelineLayout,
+        vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
+        fragment: {
+          module: postModule,
+          entryPoint: 'fs_bloom_prefilter',
+          targets: [{ format: HDR_FORMAT }],
+        },
+      }),
+      device.createRenderPipelineAsync({
+        layout: bloomPipelineLayout,
+        vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
+        fragment: {
+          module: postModule,
+          entryPoint: 'fs_bloom_downsample',
+          targets: [{ format: HDR_FORMAT }],
+        },
+      }),
+      device.createRenderPipelineAsync({
+        layout: bloomPipelineLayout,
+        vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
+        fragment: {
+          module: postModule,
+          entryPoint: 'fs_bloom_upsample',
+          targets: [
+            {
+              format: HDR_FORMAT,
+              blend: {
+                color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+                alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+              },
             },
-          },
-        ],
-      },
-    });
+          ],
+        },
+      }),
+      device.createRenderPipelineAsync({
+        layout: compositePipelineLayout,
+        vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
+        fragment: {
+          module: postModule,
+          entryPoint: 'fs_composite',
+          targets: [{ format }],
+        },
+      }),
+      skillPipelineLayout && skillModule
+        ? device.createRenderPipelineAsync({
+            layout: skillPipelineLayout,
+            vertex: {
+              module: skillModule,
+              entryPoint: 'vs_skill',
+              buffers: [vertexBufferLayout],
+            },
+            fragment: {
+              module: skillModule,
+              entryPoint: 'fs_skill_back',
+              targets: [{ format: HDR_FORMAT }],
+            },
+            primitive: {
+              topology: 'triangle-list',
+              cullMode: 'front',
+              frontFace: 'ccw',
+            },
+            multisample: { count: SAMPLE_COUNT },
+            depthStencil: {
+              format: 'depth24plus',
+              depthWriteEnabled: true,
+              depthCompare: 'less',
+            },
+          })
+        : Promise.resolve(null),
+      skillPipelineLayout && skillModule
+        ? device.createRenderPipelineAsync({
+            layout: skillPipelineLayout,
+            vertex: {
+              module: skillModule,
+              entryPoint: 'vs_skill',
+              buffers: [vertexBufferLayout],
+            },
+            fragment: {
+              module: skillModule,
+              entryPoint: 'fs_skill_front',
+              targets: [
+                {
+                  format: HDR_FORMAT,
+                  blend: {
+                    color: {
+                      srcFactor: 'one',
+                      dstFactor: 'one-minus-src-alpha',
+                      operation: 'add',
+                    },
+                    alpha: {
+                      srcFactor: 'one',
+                      dstFactor: 'one-minus-src-alpha',
+                      operation: 'add',
+                    },
+                  },
+                },
+              ],
+            },
+            primitive: {
+              topology: 'triangle-list',
+              cullMode: 'back',
+              frontFace: 'ccw',
+            },
+            multisample: { count: SAMPLE_COUNT },
+            depthStencil: {
+              format: 'depth24plus',
+              depthWriteEnabled: true,
+              depthCompare: 'less-equal',
+            },
+          })
+        : Promise.resolve(null),
+    ]);
 
-    compositePipeline = await device.createRenderPipelineAsync({
-      layout: compositePipelineLayout,
-      vertex: { module: postModule, entryPoint: 'vs_fullscreen' },
-      fragment: {
-        module: postModule,
-        entryPoint: 'fs_composite',
-        targets: [{ format }],
-      },
-    });
+    bgPipeline = builtBg;
+    bgBlitPipeline = builtBgBlit;
+    glassBackPipeline = builtGlassBack;
+    glassFrontPipeline = builtGlassFront;
+    bloomPrefilterPipeline = builtBloomPrefilter;
+    bloomDownsamplePipeline = builtBloomDownsample;
+    bloomUpsamplePipeline = builtBloomUpsample;
+    compositePipeline = builtComposite;
+    skillBackPipeline = builtSkillBack;
+    skillFrontPipeline = builtSkillFront;
 
     bgBindGroup = device.createBindGroup({
       layout: bgBindGroupLayout,
@@ -655,6 +676,11 @@ export async function createWebGPURenderer(
   let pendingWidth = Math.max(0, Math.floor(canvas.width));
   let pendingHeight = Math.max(0, Math.floor(canvas.height));
   let warmedSkillPipelines = false;
+  let bgDirty = true;
+  let lastBgW = 0;
+  let lastBgH = 0;
+  let lastBgShakeX = NaN;
+  let lastBgShakeY = NaN;
   const zeroSkillInstance = new Float32Array(SKILL_INSTANCE_FLOATS);
 
   let bgSceneTex: GPUTexture | null = null;
@@ -920,13 +946,23 @@ export async function createWebGPURenderer(
         if (needsResize || !bgSceneTex || !hdrMsaaTex || !depthTex || !hdrSceneTex) {
           allocateTargets(targetW, targetH);
           needsResize = false;
+          bgDirty = true;
         }
 
-        bgUniformData[0] = canvas.width;
-        bgUniformData[1] = canvas.height;
-        bgUniformData[2] = frame.shakeNdcX;
-        bgUniformData[3] = frame.shakeNdcY;
-        device.queue.writeBuffer(bgUniformBuffer, 0, bgUniformData);
+        const shouldRenderBg =
+          bgDirty ||
+          lastBgW !== targetW ||
+          lastBgH !== targetH ||
+          lastBgShakeX !== frame.shakeNdcX ||
+          lastBgShakeY !== frame.shakeNdcY;
+
+        if (shouldRenderBg) {
+          bgUniformData[0] = targetW;
+          bgUniformData[1] = targetH;
+          bgUniformData[2] = frame.shakeNdcX;
+          bgUniformData[3] = frame.shakeNdcY;
+          device.queue.writeBuffer(bgUniformBuffer, 0, bgUniformData);
+        }
 
         logoUniformData.set(frame.mvpMat, 0);
         logoUniformData.set(frame.modelMat, 16);
@@ -997,21 +1033,28 @@ export async function createWebGPURenderer(
 
         const encoder = device.createCommandEncoder();
 
-        // Pass 1a: 1x sample offscreen HDR backdrop (single source of truth)
-        const bgPass = encoder.beginRenderPass({
-          colorAttachments: [
-            {
-              view: bgSceneView!,
-              loadOp: 'clear',
-              clearValue: { r: 0.002, g: 0.002, b: 0.003, a: 1.0 },
-              storeOp: 'store',
-            },
-          ],
-        });
-        bgPass.setPipeline(bgPipeline);
-        bgPass.setBindGroup(0, bgBindGroup);
-        bgPass.draw(3);
-        bgPass.end();
+        // Pass 1a: 1x sample offscreen HDR backdrop (skipped once static after shake ends)
+        if (shouldRenderBg) {
+          const bgPass = encoder.beginRenderPass({
+            colorAttachments: [
+              {
+                view: bgSceneView!,
+                loadOp: 'clear',
+                clearValue: { r: 0.002, g: 0.002, b: 0.003, a: 1.0 },
+                storeOp: 'store',
+              },
+            ],
+          });
+          bgPass.setPipeline(bgPipeline);
+          bgPass.setBindGroup(0, bgBindGroup);
+          bgPass.draw(3);
+          bgPass.end();
+          bgDirty = false;
+          lastBgW = targetW;
+          lastBgH = targetH;
+          lastBgShakeX = frame.shakeNdcX;
+          lastBgShakeY = frame.shakeNdcY;
+        }
 
         // Pass 1b: 4x MSAA HDR Scene (bg blit + refracted back glass + premultiplied front glass)
         const scenePass = encoder.beginRenderPass({

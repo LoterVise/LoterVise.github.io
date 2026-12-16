@@ -23,9 +23,8 @@ struct VertexOut {
   @location(1) @interpolate(perspective, centroid) worldNormal: vec3f,
   @location(2) @interpolate(perspective, centroid) localPos: vec3f,
   @location(3) @interpolate(perspective, centroid) materialId: f32,
-  @location(4) @interpolate(perspective, centroid) glyphNormY: f32,
-  @location(5) @interpolate(perspective, centroid) partKind: f32,
-  @location(6) @interpolate(perspective, centroid) localNormal: vec3f,
+  @location(4) @interpolate(perspective, centroid) partKind: f32,
+  @location(5) @interpolate(perspective, centroid) localNormal: vec3f,
 };
 
 @vertex
@@ -36,7 +35,6 @@ fn vs_main(in: VertexIn) -> VertexOut {
   out.worldNormal = normalize((u.model * vec4f(in.normal, 0.0)).xyz);
   out.localPos = in.pos;
   out.materialId = in.materialId;
-  out.glyphNormY = in.glyphNormY;
   out.partKind = in.partKind;
   out.localNormal = in.normal;
   return out;
@@ -79,11 +77,18 @@ fn gyroid(p: vec3f) -> f32 {
   return dot(sin(p), cos(p.yzx));
 }
 
+// Returns xyz = analytical gradient d(gyroid)/dp, w = gyroid value (reuses sin/cos)
+fn gyroidGrad(p: vec3f) -> vec4f {
+  let s = sin(p);
+  let c = cos(p);
+  return vec4f(c * c.yzx - s.zxy * s, dot(s, c.yzx));
+}
+
 struct CausticSample {
   primaryRibbon: f32,   // crisp slender golden-amber caustic fold
   secondaryRibbon: f32, // softer counter-flowing translucent amber veil
   ambientSwirl: f32,    // gentle, even, translucent amber body tint (no dead black patches)
-  fieldVal: f32,        // scalar potential for smooth 3D gradient / micro-refraction
+  grad: vec3f,          // analytical spatial gradient of scalar potential (replaces 3x finite diff)
 };
 
 fn evalCausticRibbons(p: vec3f, t: f32) -> CausticSample {
@@ -99,8 +104,10 @@ fn evalCausticRibbons(p: vec3f, t: f32) -> CausticSample {
   );
   let warped = fp + w * 0.72;
 
-  let g1 = gyroid(warped * 1.08 + vec3f(ft * 0.32, -ft * 0.44, ft * 0.14));
-  let g2 = gyroid(warped * 1.48 - w * 0.45 + vec3f(-ft * 0.38, ft * 0.30, -ft * 0.18));
+  let g1g = gyroidGrad(warped * 1.08 + vec3f(ft * 0.32, -ft * 0.44, ft * 0.14));
+  let g2g = gyroidGrad(warped * 1.48 - w * 0.45 + vec3f(-ft * 0.38, ft * 0.30, -ft * 0.18));
+  let g1 = g1g.w;
+  let g2 = g2g.w;
 
   // Slender, graceful zero-crossing caustic ribbons (never giant solid slabs)
   let d1 = g1 / 0.25;
@@ -109,10 +116,17 @@ fn evalCausticRibbons(p: vec3f, t: f32) -> CausticSample {
   let secondaryRibbon = exp(-(d2 * d2)) * 0.75;
 
   let fieldVal = g1 * 0.65 + g2 * 0.35;
+  let gradFp = g1g.xyz * (0.65 * 1.08) + g2g.xyz * (0.35 * 1.48);
+  // Chain rule back from fp(p) to localPos p
+  let grad = vec3f(
+    gradFp.x * 3.10,
+    -gradFp.x * 1.36 + gradFp.y * 3.45,
+    gradFp.z * 2.20,
+  );
   // Soft, balanced translucent amber body glow so all 3 letters stay cohesively illuminated
   let ambientSwirl = 0.22 + 0.38 * smoothstep(-0.85, 0.85, fieldVal);
 
-  return CausticSample(primaryRibbon, secondaryRibbon, ambientSwirl, fieldVal);
+  return CausticSample(primaryRibbon, secondaryRibbon, ambientSwirl, grad);
 }
 
 fn evalGGX(N: vec3f, V: vec3f, L: vec3f, roughness: f32) -> f32 {
@@ -171,11 +185,7 @@ fn evalInternalLiquidVolume(
     let p = startPos + refrDir * dist;
 
     let s = evalCausticRibbons(p, time);
-    let eps = 0.025;
-    let hx = evalCausticRibbons(p + vec3f(eps, 0.0, 0.0), time).fieldVal;
-    let hy = evalCausticRibbons(p + vec3f(0.0, eps, 0.0), time).fieldVal;
-    let hz = evalCausticRibbons(p + vec3f(0.0, 0.0, eps), time).fieldVal;
-    let Nf = normalize(vec3f(s.fieldVal - hx, s.fieldVal - hy, s.fieldVal - hz) + vec3f(0.0, 0.0, 0.60 * eps));
+    let Nf = normalize(-s.grad + vec3f(0.0, 0.0, 0.60));
 
     let wrapDiff = clamp((dot(Nf, lightDir) + 0.55) / 1.55, 0.0, 1.0);
     let internalSpec = pow(clamp(dot(Nf, halfV), 1e-5, 1.0), 14.0) * 0.36;
@@ -261,10 +271,7 @@ fn fs_glass_back(in: VertexOut) -> @location(0) vec4f {
   let domeN = normalize(N_in + vec3f(in.localPos.x * 0.12, in.localPos.y * 0.24, 0.0));
   let refractAmp = mix(mix(0.14, 0.34, isWallOrBevel), 0.08, backSideWallMask);
 
-  let c0 = evalCausticRibbons(in.localPos, u.cameraPos.w).fieldVal;
-  let cx = evalCausticRibbons(in.localPos + vec3f(0.035, 0.0, 0.0), u.cameraPos.w).fieldVal;
-  let cy = evalCausticRibbons(in.localPos + vec3f(0.0, 0.035, 0.0), u.cameraPos.w).fieldVal;
-  let fluidGrad = clamp(vec2f(cx - c0, cy - c0) / 0.035, vec2f(-2.0), vec2f(2.0));
+  let fluidGrad = clamp(evalCausticRibbons(in.localPos, u.cameraPos.w).grad.xy, vec2f(-2.0), vec2f(2.0));
   let fluidPerturb = fluidGrad * (0.014 * (1.0 - backSideWallMask));
   let backDetailGain = mix(6.8, 0.45, backSideWallMask);
   let refractedBg = sampleRefractedBackdrop(fragUv, V, domeN, in.localPos, refractAmp, fluidPerturb, backDetailGain);
@@ -325,12 +332,15 @@ fn fs_glass_front(in: VertexOut) -> @location(0) vec4f {
 
   let liquid = evalInternalLiquidVolume(in.localPos, refrDir, u.cameraPos.w, frontFacing, accentBoost);
 
-  let res = max(u.motion.xy, vec2f(1.0));
-  let fragUv = in.clipPos.xy / res;
-  let bevelAmp = mix(mix(0.14, 0.42, frontBevelMask), 0.08, sideWallMask);
-  let bevelRefrBg = sampleRefractedBackdrop(fragUv, V, N, in.localPos, bevelAmp, vec2f(0.0), 6.8 * frontFacing);
-  let bevelCarrierTrans = exp(-SIGMA_CARRIER * 0.24);
-  let bevelRefracted = bevelRefrBg * bevelCarrierTrans * accentBoost;
+  var bevelRefracted = vec3f(0.0);
+  if (frontBevelMask > 0.001) {
+    let res = max(u.motion.xy, vec2f(1.0));
+    let fragUv = in.clipPos.xy / res;
+    let bevelAmp = mix(mix(0.14, 0.42, frontBevelMask), 0.08, sideWallMask);
+    let bevelRefrBg = sampleRefractedBackdrop(fragUv, V, N, in.localPos, bevelAmp, vec2f(0.0), 6.8 * frontFacing);
+    let bevelCarrierTrans = exp(-SIGMA_CARRIER * 0.24);
+    bevelRefracted = bevelRefrBg * bevelCarrierTrans * accentBoost;
+  }
 
   let sideSpecScale = mix(1.0, 0.06, sideWallMask);
   let silhouetteFade = smoothstep(0.08, 0.34, nDotV) * smoothstep(0.26, 0.62, frontFacing);

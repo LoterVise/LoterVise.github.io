@@ -38,22 +38,22 @@ const iconAssetMap = import.meta.glob('../assets/skills/*.{svg,png,webp,jpg,jpeg
   import: 'default',
 }) as Record<string, string>;
 
-function resolveSkillIconUrl(entry: RawSkillEntry): string | null {
-  const byFileName = new Map<string, string>();
-  for (const [assetPath, url] of Object.entries(iconAssetMap)) {
-    const fileName = assetPath.split('/').pop()?.toLowerCase();
-    if (fileName) byFileName.set(fileName, url);
-  }
+const iconByFileName = new Map<string, string>();
+for (const [assetPath, url] of Object.entries(iconAssetMap)) {
+  const fileName = assetPath.split('/').pop()?.toLowerCase();
+  if (fileName) iconByFileName.set(fileName, url);
+}
 
+function resolveSkillIconUrl(entry: RawSkillEntry): string | null {
   if (entry.icon) {
     const clean = entry.icon.trim().toLowerCase().split('/').pop() ?? '';
-    const match = byFileName.get(clean);
+    const match = iconByFileName.get(clean);
     if (match) return match;
   }
 
   const baseId = entry.id.trim().toLowerCase();
   for (const ext of ['svg', 'png', 'webp', 'jpg', 'jpeg']) {
-    const match = byFileName.get(`${baseId}.${ext}`);
+    const match = iconByFileName.get(`${baseId}.${ext}`);
     if (match) return match;
   }
 

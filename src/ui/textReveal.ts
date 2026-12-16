@@ -93,6 +93,7 @@ export class TextRevealController {
 
   reset(): void {
     this.allSettled = false;
+    delete this.root.dataset.animating;
     if (this.revealed) {
       this.revealed = false;
       this.root.setAttribute('aria-hidden', 'true');
@@ -121,6 +122,7 @@ export class TextRevealController {
 
     if (settled) {
       if (this.allSettled) return;
+      delete this.root.dataset.animating;
       for (const slot of this.chars) {
         if (slot.state !== 'done') {
           slot.state = 'done';
@@ -130,6 +132,10 @@ export class TextRevealController {
       }
       this.allSettled = true;
       return;
+    }
+
+    if (this.root.dataset.animating !== 'true') {
+      this.root.dataset.animating = 'true';
     }
 
     let remaining = 0;
@@ -163,6 +169,7 @@ export class TextRevealController {
 
     if (remaining === 0) {
       this.allSettled = true;
+      delete this.root.dataset.animating;
     }
   }
 }

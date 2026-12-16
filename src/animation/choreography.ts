@@ -384,7 +384,6 @@ export class BreakthroughChoreography {
   skillRevealTime = 0;
   skillCount = 0;
   studyCount = 0;
-  simplifiedMode = false;
   fromX = 0;
   toX = 0;
   private fromY = 0;
@@ -404,7 +403,6 @@ export class BreakthroughChoreography {
   }
 
   private triggerShake(strength: number): void {
-    if (this.simplifiedMode) return;
     this.shakeTimer = 0;
     this.shakeStrength = strength;
   }
@@ -424,10 +422,6 @@ export class BreakthroughChoreography {
   setSkillCount(mainCount: number, studyCount = 0): void {
     this.skillCount = Math.max(0, Math.floor(mainCount));
     this.studyCount = Math.max(0, Math.floor(studyCount));
-  }
-
-  setSimplifiedMode(enabled: boolean): void {
-    this.simplifiedMode = enabled;
   }
 
   evalSkillPose(
@@ -474,22 +468,6 @@ export class BreakthroughChoreography {
       this.y = target.y;
       this.scale = target.scale;
       this.textRevealTime = TEXT_REVEAL_DURATION_SEC;
-      this.skillRevealTime = getSkillRevealDuration(this.skillCount, this.studyCount);
-      this.shakeTimer = 99;
-      this.shakeStrength = 0;
-      this.shakeX = 0;
-      this.shakeY = 0;
-      return;
-    }
-
-    if (this.simplifiedMode) {
-      const target = this.computeLiftTarget(metrics);
-      this.phase = 'textReveal';
-      this.phaseTime = 0;
-      this.x = 0;
-      this.y = target.y;
-      this.scale = target.scale;
-      this.textRevealTime = 0;
       this.skillRevealTime = getSkillRevealDuration(this.skillCount, this.studyCount);
       this.shakeTimer = 99;
       this.shakeStrength = 0;
@@ -703,10 +681,7 @@ export class BreakthroughChoreography {
         if (this.phaseTime >= TEXT_REVEAL_DURATION_SEC) {
           this.textRevealTime = TEXT_REVEAL_DURATION_SEC;
           this.phaseTime = 0;
-          if (this.simplifiedMode) {
-            this.phase = 'settled';
-            this.skillRevealTime = getSkillRevealDuration(this.skillCount, this.studyCount);
-          } else if (this.skillCount > 0 || this.studyCount > 0) {
+          if (this.skillCount > 0 || this.studyCount > 0) {
             this.phase = 'skillsReveal';
             this.skillRevealTime = 0;
           } else {

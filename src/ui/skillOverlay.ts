@@ -36,7 +36,7 @@ function supportsTopLayerExit(): boolean {
 }
 
 /**
- * Coordinates invisible accessible hit-targets aligned with 3D WebGPU/WebGL2 skill tiles
+ * Coordinates invisible accessible hit-targets aligned with 3D WebGPU skill tiles
  * and displays an accessible top-layer hovercard with each technology's metadata on hover, focus, or tap.
  */
 export class SkillOverlayController {
@@ -62,6 +62,7 @@ export class SkillOverlayController {
   private isEnabled = false;
   private isCardOpen = false;
   private lastLayoutKey = '';
+  private readonly snapshot: SkillHoverSnapshot = { activeIndex: -1, tiltX: 0, tiltY: 0 };
   private onInteractionChange?: () => void;
 
   private readonly onWindowKeyDown = (event: KeyboardEvent): void => {
@@ -149,11 +150,10 @@ export class SkillOverlayController {
   }
 
   getSnapshot(): SkillHoverSnapshot {
-    return {
-      activeIndex: this.activeIndex,
-      tiltX: this.tiltX,
-      tiltY: this.tiltY,
-    };
+    this.snapshot.activeIndex = this.activeIndex;
+    this.snapshot.tiltX = this.tiltX;
+    this.snapshot.tiltY = this.tiltY;
+    return this.snapshot;
   }
 
   setEnabled(enabled: boolean): void {
@@ -315,17 +315,17 @@ export class SkillOverlayController {
   }
 
   private setActiveSkill(index: number): void {
-    const changed = this.activeIndex !== index;
+    const prevIndex = this.activeIndex;
+    const changed = prevIndex !== index;
     this.activeIndex = index;
 
-    for (let i = 0; i < this.buttons.length; i++) {
-      if (i === index) {
-        this.buttons[i].setAttribute('aria-describedby', this.cardEl.id);
-        this.buttons[i].dataset.active = 'true';
-      } else {
-        this.buttons[i].removeAttribute('aria-describedby');
-        delete this.buttons[i].dataset.active;
-      }
+    if (changed && prevIndex >= 0 && prevIndex < this.buttons.length) {
+      this.buttons[prevIndex].removeAttribute('aria-describedby');
+      delete this.buttons[prevIndex].dataset.active;
+    }
+    if (index >= 0 && index < this.buttons.length) {
+      this.buttons[index].setAttribute('aria-describedby', this.cardEl.id);
+      this.buttons[index].dataset.active = 'true';
     }
 
     if (index < 0 || index >= this.skills.length) {

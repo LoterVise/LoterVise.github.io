@@ -7,7 +7,7 @@ export interface SkillIconAtlas {
   size: number;
   mipLevels: number;
   layerCount: number;
-  /** [layerIndex][mipLevel] HTMLCanvasElement sources ready for WebGPU & WebGL2 upload */
+  /** [layerIndex][mipLevel] HTMLCanvasElement sources ready for WebGPU upload */
   layers: HTMLCanvasElement[][];
 }
 

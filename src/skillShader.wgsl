@@ -238,14 +238,24 @@ fn fs_skill_front(in: VertexOut) -> @location(0) vec4f {
   let iconLocalXY = in.localPos.xy + refrDir.xy * iconDepth;
   let iconUv = vec2f(iconLocalXY.x + 0.5, 0.5 - iconLocalXY.y);
   let shadowUv = iconUv + refrDir.xy * 0.024 + vec2f(-0.008, 0.012);
-
-  let iconSample = textureSample(skillIconsTex, iconSampler, clamp(iconUv, vec2f(0.0), vec2f(1.0)), layerIdx);
-  let shadowSample = textureSample(skillIconsTex, iconSampler, clamp(shadowUv, vec2f(0.0), vec2f(1.0)), layerIdx);
+  let iconDdx = dpdx(iconUv);
+  let iconDdy = dpdy(iconUv);
 
   let boundsMask = step(0.02, iconUv.x) * step(iconUv.x, 0.98) * step(0.02, iconUv.y) * step(iconUv.y, 0.98);
   let shadowBounds = step(0.02, shadowUv.x) * step(shadowUv.x, 0.98) * step(0.02, shadowUv.y) * step(shadowUv.y, 0.98);
 
   let cavityMask = smoothstep(0.38, 0.86, frontFacing);
+  var iconSample = vec4f(0.0);
+  var shadowSample = vec4f(0.0);
+  if (iconReveal > 0.001 && cavityMask > 0.001) {
+    if (boundsMask > 0.5) {
+      iconSample = textureSampleGrad(skillIconsTex, iconSampler, clamp(iconUv, vec2f(0.0), vec2f(1.0)), layerIdx, iconDdx, iconDdy);
+    }
+    if (shadowBounds > 0.5) {
+      shadowSample = textureSampleGrad(skillIconsTex, iconSampler, clamp(shadowUv, vec2f(0.0), vec2f(1.0)), layerIdx, iconDdx, iconDdy);
+    }
+  }
+
   let iconAlpha = iconSample.a * boundsMask * cavityMask * iconReveal;
   let shadowAlpha = shadowSample.a * shadowBounds * cavityMask * iconReveal * (1.0 - iconAlpha);
 
@@ -254,12 +264,15 @@ fn fs_skill_front(in: VertexOut) -> @location(0) vec4f {
 
   let crystalFront = evalStaticCrystalGrain(in.localPos, refrDir.xy * 0.032);
 
-  let res = max(scene.motion.xy, vec2f(1.0));
-  let fragUv = in.clipPos.xy / res;
-  let bevelAmp = mix(mix(0.14, 0.42, frontBevelMask), 0.08, sideWallMask);
-  let bevelRefrBg = sampleRefractedBackdrop(fragUv, V, N, in.localPos, bevelAmp);
-  let bevelCarrierTrans = exp(-sigma * 0.34);
-  let bevelRefracted = bevelRefrBg * bevelCarrierTrans;
+  var bevelRefracted = vec3f(0.0);
+  if (frontBevelMask > 0.001) {
+    let res = max(scene.motion.xy, vec2f(1.0));
+    let fragUv = in.clipPos.xy / res;
+    let bevelAmp = mix(mix(0.14, 0.42, frontBevelMask), 0.08, sideWallMask);
+    let bevelRefrBg = sampleRefractedBackdrop(fragUv, V, N, in.localPos, bevelAmp);
+    let bevelCarrierTrans = exp(-sigma * 0.34);
+    bevelRefracted = bevelRefrBg * bevelCarrierTrans;
+  }
 
   let sideSpecScale = mix(1.0, 0.06, sideWallMask);
   let traySoftness = mix(0.76, 1.0, clamp(iconReveal, 0.0, 1.0));
