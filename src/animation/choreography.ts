@@ -387,6 +387,7 @@ export class BreakthroughChoreography {
   simplifiedMode = false;
   fromX = 0;
   toX = 0;
+  private fromY = 0;
   private liftFromY = 0;
   private liftFromScale = 1;
   shakeTimer = 99;
@@ -500,10 +501,19 @@ export class BreakthroughChoreography {
     this.phase = 'preDelay';
     this.phaseTime = 0;
     this.delayDur = isReplay ? PRE_DELAY_REPLAY_SEC : PRE_DELAY_FIRST_SEC;
-    this.fromX = this.offscreenRightX(metrics, 0.32);
-    this.toX = this.strikeEdgeX(metrics, 1.24);
-    this.x = this.fromX;
-    this.y = 0;
+    if (metrics.aspect < 1.0) {
+      this.fromX = 0;
+      this.toX = 0;
+      this.x = 0;
+      this.fromY = -(metrics.visibleHalfH + 1.2);
+      this.y = this.fromY;
+    } else {
+      this.fromX = this.offscreenRightX(metrics, 0.32);
+      this.toX = this.strikeEdgeX(metrics, 1.24);
+      this.x = this.fromX;
+      this.fromY = 0;
+      this.y = 0;
+    }
     this.scale = 1;
     this.textRevealTime = 0;
     this.skillRevealTime = 0;
@@ -524,8 +534,9 @@ export class BreakthroughChoreography {
         this.shakeX = 0;
         this.shakeY = 0;
       } else {
+        const yFactor = metrics.aspect < 1.0 ? 1.05 : 0.52;
         this.shakeX = this.shakeStrength * decay * Math.cos(this.shakeTimer * 82.0);
-        this.shakeY = this.shakeStrength * 0.52 * decay * Math.sin(this.shakeTimer * 108.0);
+        this.shakeY = this.shakeStrength * yFactor * decay * Math.sin(this.shakeTimer * 108.0);
       }
     }
 
@@ -546,9 +557,11 @@ export class BreakthroughChoreography {
           this.phase = metrics.aspect < 1.0 ? 'breakthrough' : 'strike1';
           this.phaseTime = 0;
           if (metrics.aspect < 1.0) {
-            this.fromX = this.offscreenRightX(metrics, 0.75);
+            this.fromX = 0;
             this.toX = 0;
-            this.x = this.fromX;
+            this.x = 0;
+            this.fromY = -(metrics.visibleHalfH + 1.2);
+            this.y = this.fromY;
           }
         }
         break;
@@ -642,6 +655,7 @@ export class BreakthroughChoreography {
         const u = Math.min(1, this.phaseTime / dur);
         const p = 0.16 * u + 0.84 * Math.pow(u, 2.30);
         this.x = this.fromX * (1 - p);
+        this.y = this.fromY * (1 - p);
         if (u >= 1) {
           this.x = 0;
           this.y = 0;
@@ -649,7 +663,7 @@ export class BreakthroughChoreography {
           this.textRevealTime = 0;
           this.phase = 'centerPause';
           this.phaseTime = 0;
-          this.triggerShake(0.160);
+          this.triggerShake(metrics.aspect < 1.0 ? 0.28 : 0.160);
         }
         break;
       }

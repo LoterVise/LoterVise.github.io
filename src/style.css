@@ -682,6 +682,13 @@ html.is-minimal body {
   }
 }
 
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  .corner-widgets:not([data-visible='true']) .status-card,
+  .corner-widgets:not([data-visible='true']) .contacts-card {
+    transform: translate3d(0, calc(100% + 2.5rem), 0);
+  }
+}
+
 .studying-header {
   position: fixed;
   left: var(--studying-x, 50vw);
