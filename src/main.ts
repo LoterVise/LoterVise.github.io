@@ -1,6 +1,6 @@
 import './style.css';
 
-import { BreakthroughChoreography, getSkillTiming } from './animation/choreography.ts';
+import { BreakthroughChoreography } from './animation/choreography.ts';
 import { CameraController } from './camera/camera.ts';
 import { LOCKED_PITCH, MAX_DPR } from './config/renderConfig.ts';
 import { loadSkills, loadStudyingSkills } from './data/skills.ts';
@@ -287,8 +287,8 @@ async function init(): Promise<void> {
 
   currentRenderer = webgpuResult.renderer;
   const textReveal = heroTextEl ? new TextRevealController(heroTextEl) : null;
-  const lastSkillStartSec = mainSkills.length > 0 ? getSkillTiming(mainSkills.length - 1).startSec : 0;
   let lastDockVisible = false;
+  let settledTime = 0;
   let lastStudyingVisible = false;
   let lastStudyingHeaderKey = '';
   let heroBottomRatio = 0.50;
@@ -322,8 +322,7 @@ async function init(): Promise<void> {
   function syncCornerDock(): void {
     if (!cornerWidgetsEl) return;
     const visible =
-      choreo.phase === 'settled' ||
-      (choreo.phase === 'skillsReveal' && choreo.skillRevealTime >= lastSkillStartSec);
+      choreo.phase === 'settled' && (reducedMotionQuery.matches || settledTime >= 0.28);
     if (visible === lastDockVisible) return;
     lastDockVisible = visible;
     cornerWidgetsEl.dataset.visible = visible ? 'true' : 'false';
@@ -458,6 +457,11 @@ async function init(): Promise<void> {
     const metrics = getChoreoMetrics();
     camera.updateMetrics(pendingWidth, pendingHeight);
     choreo.step(rawDt, metrics);
+    if (choreo.phase === 'settled') {
+      settledTime += rawDt;
+    } else {
+      settledTime = 0;
+    }
     camera.updateMatrices(
       pendingWidth,
       pendingHeight,
@@ -680,6 +684,7 @@ async function init(): Promise<void> {
     skillTiltY.fill(0);
     lastStudyingVisible = false;
     lastStudyingHeaderKey = '';
+    settledTime = 0;
     choreo.launch(getChoreoMetrics(), reducedMotionQuery.matches, true);
     syncTextOverlay();
     syncCornerDock();

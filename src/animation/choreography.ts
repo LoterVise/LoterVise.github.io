@@ -102,8 +102,9 @@ export function getSkillTiming(index: number, count = 7): { startSec: number; du
 }
 
 export function getStudyingTrayTiming(mainCount: number): { startSec: number; durationSec: number } {
-  const startSec = mainCount > 0 ? getSkillTiming(mainCount - 1, mainCount).startSec + 0.05 : 0;
-  return { startSec, durationSec: 0.38 };
+  if (mainCount <= 0) return { startSec: 0, durationSec: 0.48 };
+  const last = getSkillTiming(mainCount - 1, mainCount);
+  return { startSec: last.startSec + last.durationSec + 0.24, durationSec: 0.48 };
 }
 
 export function getStudyingSkillTiming(
@@ -111,8 +112,8 @@ export function getStudyingSkillTiming(
   studyIndex: number,
 ): { startSec: number; durationSec: number } {
   const trayStart = getStudyingTrayTiming(mainCount).startSec;
-  const startSec = trayStart + 0.08 + studyIndex * 0.095;
-  const durationSec = Math.max(SKILL_FLY_MIN_SEC, SKILL_FLY_BASE_SEC * 0.72 - studyIndex * 0.04);
+  const startSec = trayStart + 0.16 + studyIndex * 0.16;
+  const durationSec = Math.max(SKILL_FLY_MIN_SEC, 0.58 - studyIndex * 0.02);
   return { startSec, durationSec };
 }
 
@@ -245,7 +246,7 @@ function evalTileGlidePose(p: GlidePoseParams): SkillTilePose {
   }
 
   const u = Math.min(1, p.localTime / p.durationSec);
-  const easeOutX = 1 - Math.pow(1 - u, 3.2);
+  const easeOutX = 1 - Math.pow(1 - u, 2.5);
   const easeDropY = 1 - Math.pow(1 - u, 2.4);
   const easeRot = 1 - Math.pow(1 - u, 2.8);
 
@@ -302,7 +303,7 @@ export function evalSkillTilePose(
     targetZ: 0,
     targetScale: tileScale,
     startX: metrics.visibleHalfW + tileScale * 0.95,
-    dropRatio: 0.28,
+    dropRatio: 0,
     maxRotY: -0.34,
     maxRotZ: -0.12,
     startScaleRatio: 0.88,
@@ -327,7 +328,7 @@ export function evalStudyingTrayPose(
     targetZ: layout.trayZ,
     targetScale: layout.trayHeight,
     startX: metrics.visibleHalfW + layout.trayWidth * 0.65,
-    dropRatio: 0.14,
+    dropRatio: 0,
     maxRotY: -0.18,
     maxRotZ: -0.04,
     startScaleRatio: 0.92,
@@ -355,7 +356,7 @@ export function evalStudyingTilePose(
     targetZ: 0,
     targetScale: layout.tileScale,
     startX: metrics.visibleHalfW + layout.tileScale * 0.95,
-    dropRatio: 0.24,
+    dropRatio: 0,
     maxRotY: -0.34,
     maxRotZ: -0.12,
     startScaleRatio: 0.88,
@@ -545,7 +546,7 @@ export class BreakthroughChoreography {
           this.phase = metrics.aspect < 1.0 ? 'breakthrough' : 'strike1';
           this.phaseTime = 0;
           if (metrics.aspect < 1.0) {
-            this.fromX = this.offscreenRightX(metrics, 0.32);
+            this.fromX = this.offscreenRightX(metrics, 0.75);
             this.toX = 0;
             this.x = this.fromX;
           }
@@ -637,7 +638,7 @@ export class BreakthroughChoreography {
         break;
       }
       case 'breakthrough': {
-        const dur = metrics.aspect < 1.0 ? 0.24 : 0.145;
+        const dur = 0.145;
         const u = Math.min(1, this.phaseTime / dur);
         const p = 0.16 * u + 0.84 * Math.pow(u, 2.30);
         this.x = this.fromX * (1 - p);
@@ -648,9 +649,7 @@ export class BreakthroughChoreography {
           this.textRevealTime = 0;
           this.phase = 'centerPause';
           this.phaseTime = 0;
-          if (metrics.aspect >= 1.0) {
-            this.triggerShake(0.160);
-          }
+          this.triggerShake(0.160);
         }
         break;
       }
