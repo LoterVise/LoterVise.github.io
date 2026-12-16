@@ -8,9 +8,7 @@ import {
   PRE_DELAY_FIRST_SEC,
   PRE_DELAY_REPLAY_SEC,
   SKILL_FLY_BASE_SEC,
-  SKILL_FLY_DECAY,
   SKILL_FLY_MIN_SEC,
-  SKILL_GAP_DECAY,
   SKILL_GAP_INITIAL_SEC,
   SKILL_GAP_MIN_SEC,
   TEXT_REVEAL_DURATION_SEC,
@@ -57,7 +55,11 @@ export interface SkillTilePose {
 export interface MainRowLayout {
   tileScale: number;
   targetY: number;
+  bottomY: number;
   pitchRatio: number;
+  rows: number;
+  row0Count: number;
+  rowGapY: number;
 }
 
 export interface StudyingLayout {
@@ -86,17 +88,21 @@ function smoothstep01(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function getSkillTiming(index: number): { startSec: number; durationSec: number } {
+export function getSkillTiming(index: number, count = 7): { startSec: number; durationSec: number } {
+  const n = Math.max(1, count);
+  const gapSteps = Math.max(1, n - 2);
   let startSec = 0;
   for (let k = 0; k < index; k++) {
-    startSec += Math.max(SKILL_GAP_MIN_SEC, SKILL_GAP_INITIAL_SEC * Math.pow(SKILL_GAP_DECAY, k));
+    const t = n <= 2 ? 1 : Math.min(1, k / gapSteps);
+    startSec += SKILL_GAP_INITIAL_SEC + (SKILL_GAP_MIN_SEC - SKILL_GAP_INITIAL_SEC) * t;
   }
-  const durationSec = Math.max(SKILL_FLY_MIN_SEC, SKILL_FLY_BASE_SEC * Math.pow(SKILL_FLY_DECAY, index));
+  const durT = n <= 1 ? 0 : Math.min(1, index / (n - 1));
+  const durationSec = SKILL_FLY_BASE_SEC + (SKILL_FLY_MIN_SEC - SKILL_FLY_BASE_SEC) * durT;
   return { startSec, durationSec };
 }
 
 export function getStudyingTrayTiming(mainCount: number): { startSec: number; durationSec: number } {
-  const startSec = mainCount > 0 ? getSkillTiming(mainCount - 1).startSec + 0.05 : 0;
+  const startSec = mainCount > 0 ? getSkillTiming(mainCount - 1, mainCount).startSec + 0.05 : 0;
   return { startSec, durationSec: 0.38 };
 }
 
@@ -106,14 +112,14 @@ export function getStudyingSkillTiming(
 ): { startSec: number; durationSec: number } {
   const trayStart = getStudyingTrayTiming(mainCount).startSec;
   const startSec = trayStart + 0.08 + studyIndex * 0.095;
-  const durationSec = Math.max(SKILL_FLY_MIN_SEC, SKILL_FLY_BASE_SEC * 0.72 * Math.pow(SKILL_FLY_DECAY, studyIndex));
+  const durationSec = Math.max(SKILL_FLY_MIN_SEC, SKILL_FLY_BASE_SEC * 0.72 - studyIndex * 0.04);
   return { startSec, durationSec };
 }
 
 export function getSkillRevealDuration(mainCount: number, studyCount = 0): number {
   let maxEnd = 0;
   for (let i = 0; i < mainCount; i++) {
-    const { startSec, durationSec } = getSkillTiming(i);
+    const { startSec, durationSec } = getSkillTiming(i, mainCount);
     if (startSec + durationSec > maxEnd) {
       maxEnd = startSec + durationSec;
     }
@@ -136,19 +142,30 @@ export function evalMainRowLayout(
   metrics: BreakthroughMetrics,
   heroBottomRatio: number,
 ): MainRowLayout {
-  const baseScale = Math.min(metrics.visibleHalfH * 0.255, metrics.visibleHalfW * 0.30);
+  const isMobileTwoRow = metrics.aspect < 1.0 && count > 4;
+  const rows = isMobileTwoRow ? 2 : 1;
+  const row0Count = isMobileTwoRow ? Math.ceil(count / 2) : count;
+  const maxCols = isMobileTwoRow ? row0Count : count;
+
+  const baseScale = Math.min(
+    metrics.visibleHalfH * 0.255,
+    metrics.visibleHalfW * (isMobileTwoRow ? 0.275 : 0.30),
+  );
   const pitchRatio = 1.28;
-  const spanRatio = Math.max(1, (count - 1) * pitchRatio + 1);
-  const maxRowW = metrics.visibleHalfW * 1.72;
+  const spanRatio = Math.max(1, (maxCols - 1) * pitchRatio + 1);
+  const maxRowW = metrics.visibleHalfW * (isMobileTwoRow ? 1.66 : 1.72);
   const tileScale = Math.min(baseScale, maxRowW / spanRatio);
+  const rowGapY = isMobileTwoRow ? tileScale * 1.18 : 0;
 
   const clampedBottomRatio = Math.max(0.25, Math.min(0.74, heroBottomRatio));
   const textBottomWorldY = (1.0 - 2.0 * clampedBottomRatio) * metrics.visibleHalfH;
-  const gapY = Math.max(0.095, tileScale * 0.34);
+  const gapY = Math.max(0.085, tileScale * (isMobileTwoRow ? 0.26 : 0.34));
   const rawTargetY = textBottomWorldY - gapY - tileScale * 0.5;
-  const targetY = Math.max(rawTargetY, -metrics.visibleHalfH + tileScale * 0.62);
+  const minRow0Y = -metrics.visibleHalfH + tileScale * 0.62 + rowGapY;
+  const targetY = Math.max(rawTargetY, minRow0Y);
+  const bottomY = targetY - rowGapY - tileScale * 0.5;
 
-  return { tileScale, targetY, pitchRatio };
+  return { tileScale, targetY, bottomY, pitchRatio, rows, row0Count, rowGapY };
 }
 
 export function evalStudyingLayout(
@@ -157,21 +174,22 @@ export function evalStudyingLayout(
   heroBottomRatio: number,
 ): StudyingLayout {
   const main = evalMainRowLayout(mainCount, metrics, heroBottomRatio);
+  const isPortrait = metrics.aspect < 1.0;
   const pitchRatio = 1.28;
   const heightPerTile = 2.18;
-  const bottomMargin =
-    metrics.aspect < 1.0 ? metrics.visibleHalfH * 0.56 : metrics.visibleHalfH * 0.035;
-  const mainBottomY = main.targetY - main.tileScale * 0.5;
-  const studyGapY = Math.max(0.11, main.tileScale * 0.36);
+  const bottomMargin = isPortrait ? metrics.visibleHalfH * 0.36 : metrics.visibleHalfH * 0.035;
+  const mainBottomY = main.bottomY;
+  const studyGapY = Math.max(0.11, main.tileScale * (isPortrait ? 0.34 : 0.36));
   const maxTrayHByVert = Math.max(
     0.12,
     mainBottomY - studyGapY - (-metrics.visibleHalfH + bottomMargin),
   );
-  const maxTrayW = metrics.visibleHalfW * 1.44;
+  const maxTrayW = metrics.visibleHalfW * (isPortrait ? 1.06 : 1.44);
   const desiredScale = Math.min(
     metrics.visibleHalfH * 0.194,
     metrics.visibleHalfW * 0.25,
     maxTrayW / (heightPerTile * SKILL_TRAY_ASPECT),
+    isPortrait ? main.tileScale * 0.76 : Infinity,
   );
   const tileScale = Math.min(desiredScale, maxTrayHByVert / heightPerTile);
   const trayHeight = heightPerTile * tileScale;
@@ -260,13 +278,27 @@ export function evalSkillTilePose(
   metrics: BreakthroughMetrics,
   heroBottomRatio: number,
 ): SkillTilePose {
-  const { tileScale, targetY, pitchRatio } = evalMainRowLayout(count, metrics, heroBottomRatio);
-  const targetX = (index - (count - 1) * 0.5) * tileScale * pitchRatio;
-  const { startSec, durationSec } = getSkillTiming(index);
+  const { tileScale, targetY, pitchRatio, rows, row0Count, rowGapY } = evalMainRowLayout(
+    count,
+    metrics,
+    heroBottomRatio,
+  );
+  let targetX: number;
+  let tileTargetY = targetY;
+  if (rows === 2) {
+    const isRow1 = index >= row0Count;
+    const rowCount = isRow1 ? count - row0Count : row0Count;
+    const col = isRow1 ? index - row0Count : index;
+    targetX = (col - (rowCount - 1) * 0.5) * tileScale * pitchRatio;
+    if (isRow1) tileTargetY = targetY - rowGapY;
+  } else {
+    targetX = (index - (count - 1) * 0.5) * tileScale * pitchRatio;
+  }
+  const { startSec, durationSec } = getSkillTiming(index, count);
 
   return evalTileGlidePose({
     targetX,
-    targetY,
+    targetY: tileTargetY,
     targetZ: 0,
     targetScale: tileScale,
     startX: metrics.visibleHalfW + tileScale * 0.95,
@@ -510,8 +542,13 @@ export class BreakthroughChoreography {
     switch (this.phase) {
       case 'preDelay': {
         if (this.phaseTime >= this.delayDur) {
-          this.phase = 'strike1';
+          this.phase = metrics.aspect < 1.0 ? 'breakthrough' : 'strike1';
           this.phaseTime = 0;
+          if (metrics.aspect < 1.0) {
+            this.fromX = this.offscreenRightX(metrics, 0.32);
+            this.toX = 0;
+            this.x = this.fromX;
+          }
         }
         break;
       }
@@ -600,7 +637,7 @@ export class BreakthroughChoreography {
         break;
       }
       case 'breakthrough': {
-        const dur = 0.145;
+        const dur = metrics.aspect < 1.0 ? 0.24 : 0.145;
         const u = Math.min(1, this.phaseTime / dur);
         const p = 0.16 * u + 0.84 * Math.pow(u, 2.30);
         this.x = this.fromX * (1 - p);
@@ -611,7 +648,9 @@ export class BreakthroughChoreography {
           this.textRevealTime = 0;
           this.phase = 'centerPause';
           this.phaseTime = 0;
-          this.triggerShake(0.160);
+          if (metrics.aspect >= 1.0) {
+            this.triggerShake(0.160);
+          }
         }
         break;
       }
